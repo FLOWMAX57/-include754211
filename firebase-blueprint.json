@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "Metadata for an AI image or MP4 video creation synced to the signed-in user's cloud studio library (prompts, storyboards, settings; binaries remain local).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the parent path userId."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short display title for the creation (1-120 characters)."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Arabic prompt or idea used to create the image or video (0-1500 characters)."
+        },
+        "mediaKind": {
+          "type": "string",
+          "enum": ["IMAGE", "VIDEO"],
+          "description": "Type of creative output."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Aspect ratio identifier such as 1:1, 9:16, 16:9, 3:4, or 4:3."
+        },
+        "styleLabel": {
+          "type": "string",
+          "description": "Optional Arabic style or filter label (max 60 characters)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Optional video duration in milliseconds (0-600000)."
+        },
+        "storyboardHook": {
+          "type": "string",
+          "description": "Optional opening hook sentence for AI storyboards (max 500 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp() on create/update."
+        }
+      },
+      "required": ["userId", "title", "prompt", "mediaKind", "aspectRatio", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProject" },
+      "description": "Private per-user synced library of AI image prompts, video storyboards, and creative project metadata."
+    }
+  }
+}
