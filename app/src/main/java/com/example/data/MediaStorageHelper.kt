@@ -61,9 +61,9 @@ object MediaStorageHelper {
         maxDimension: Int = 1280
     ): Bitmap? = withContext(Dispatchers.IO) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return@withContext null
+        // decodeStream يرجع null دايماً مع inJustDecodeBounds، فنفحص فتح الملف فقط
+        val boundsStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
 
         val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
         val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
