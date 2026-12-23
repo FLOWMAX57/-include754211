@@ -209,6 +209,60 @@ fun VideoCreatorScreen(
 
         // AI Story Input Card
         if (state.mode == VideoMode.AI_STORY) {
+            if (!state.isFirebaseConfigured) {
+                item {
+                    Surface(
+                        color = ErrorContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, CinemaAmber.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                            .testTag("video_firebase_missing_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ErrorOutline,
+                                    contentDescription = "تنبيه ربط Firebase",
+                                    tint = CinemaAmber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "السيناريو بالذكاء يحتاج ربط Firebase",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CinemaAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "أضف ملف app/google-services.json لتفعيل كتابة السيناريو وتوليد صور المشاهد بالذكاء. يمكنك الآن استخدام وضع \"من صورك\" لصناعة وتصدير فيديو MP4 من هاتفك مباشرة بدون Firebase.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                            Button(
+                                onClick = { onSelectMode(VideoMode.PHOTOS) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricTeal,
+                                    contentColor = OnElectricTeal
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("ابدأ من صور هاتفك الآن", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Surface(
                     color = StudioSurface,

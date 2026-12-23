@@ -1,5 +1,11 @@
 package com.example
 
+import android.app.Application
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.example.firebase.appCheckDebugToken
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,18 +46,26 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.firebase.CloudProjectRepository
+import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.configureAppCheck
+import com.example.firebase.signOutFromGoogle
 import com.example.ui.StudioTab
 import com.example.ui.StudioViewModel
 import com.example.ui.screens.GalleryScreen
@@ -64,6 +79,10 @@ import com.example.ui.theme.EbdaaStudioTheme
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.StudioBg
 import com.example.ui.theme.StudioSurface
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -80,20 +99,130 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             EbdaaStudioTheme {
-                EbdaaStudioApp()
+                AppEntryPoint()
+                AppCheckTokenDialog()
             }
         }
     }
 }
 
 @Composable
+private fun AppCheckTokenDialog() {
+    if (!BuildConfig.DEBUG) return
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("studio_setup", android.content.Context.MODE_PRIVATE) }
+    val token = remember { appCheckDebugToken(context) } ?: return
+    var visible by remember { mutableStateOf(!prefs.getBoolean("token_registered", false)) }
+    if (!visible) return
+    val clipboard = LocalClipboardManager.current
+
+    AlertDialog(
+        onDismissRequest = { visible = false },
+        title = { Text("تفعيل الذكاء الاصطناعي") },
+        text = { Text("انسخ الرمز دا وسجّله في Firebase ثم App Check ثم Manage debug tokens:\n\n$token") },
+        confirmButton = {
+            TextButton(onClick = { clipboard.setText(AnnotatedString(token)) }) { Text("نسخ الرمز") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                prefs.edit().putBoolean("token_registered", true).apply()
+                visible = false
+            }) { Text("سجّلته") }
+        }
+    )
+}
+
+@Composable
+private fun AppEntryPoint() {
+    val context = LocalContext.current
+    val application = context.applicationContext as Application
+    val firebaseReady = remember(context) {
+        runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+    }
+
+    if (!firebaseReady) {
+        val vm: StudioViewModel = viewModel(
+            key = "offline_local",
+            factory = StudioViewModel.provideFactory(application, cloudRepository = null)
+        )
+        EbdaaStudioApp(
+            viewModel = vm,
+            isFirebaseConfigured = false,
+            userEmail = null,
+            onSignInSuccess = {},
+            onSignOut = {}
+        )
+        return
+    }
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    // Attempt silent auto sign-in for returning users without blocking studio creation.
+    LaunchedEffect(Unit) {
+        if (currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
+    }
+
+    val signedInUser = currentUser
+    val sessionKey = signedInUser?.uid ?: "guest_local"
+
+    // Firestore repository & listeners are ONLY instantiated when signed in with a non-blank UID.
+    key(sessionKey) {
+        val cloudRepo = remember(sessionKey) {
+            if (signedInUser != null && signedInUser.uid.isNotBlank()) {
+                CloudProjectRepository(application)
+            } else {
+                null
+            }
+        }
+        val vm: StudioViewModel = viewModel(
+            key = sessionKey,
+            factory = StudioViewModel.provideFactory(application, cloudRepo)
+        )
+        EbdaaStudioApp(
+            viewModel = vm,
+            isFirebaseConfigured = true,
+            userEmail = signedInUser?.email,
+            onSignInSuccess = { currentUser = Firebase.auth.currentUser },
+            onSignOut = {
+                signOutFromGoogle(credentialManager, scope) {
+                    currentUser = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
 fun EbdaaStudioApp(
-    viewModel: StudioViewModel = viewModel()
+    viewModel: StudioViewModel,
+    isFirebaseConfigured: Boolean,
+    userEmail: String?,
+    onSignInSuccess: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
     val imageState by viewModel.imageState.collectAsStateWithLifecycle()
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
     val creations by viewModel.creations.collectAsStateWithLifecycle()
+    val cloudState by viewModel.cloudProjectsState.collectAsStateWithLifecycle()
     val galleryFilter by viewModel.galleryFilter.collectAsStateWithLifecycle()
     val previewItem by viewModel.previewItem.collectAsStateWithLifecycle()
 
@@ -106,7 +235,6 @@ fun EbdaaStudioApp(
         }
     }
 
-    // Back button returns from secondary tabs to Home
     BackHandler(enabled = currentTab != StudioTab.HOME && previewItem == null) {
         viewModel.selectTab(StudioTab.HOME)
     }
@@ -168,7 +296,8 @@ fun EbdaaStudioApp(
                                 onGenerate = viewModel::generateImage,
                                 onSaveToPhone = viewModel::exportItemToPhoneGallery,
                                 onEditCurrent = viewModel::startEditingCurrentImage,
-                                onSendToVideo = viewModel::sendImageToVideo
+                                onSendToVideo = viewModel::sendImageToVideo,
+                                onOpenPhotoToVideo = viewModel::openPhotoToVideoMode
                             )
 
                             StudioTab.VIDEO -> VideoCreatorScreen(
@@ -197,11 +326,18 @@ fun EbdaaStudioApp(
 
                             StudioTab.GALLERY -> GalleryScreen(
                                 creations = creations,
+                                cloudState = cloudState,
+                                isFirebaseConfigured = isFirebaseConfigured,
+                                userEmail = userEmail,
                                 filter = galleryFilter,
                                 onSelectFilter = viewModel::setGalleryFilter,
                                 onOpenPreview = viewModel::openPreview,
                                 onCreateImage = { viewModel.selectTab(StudioTab.IMAGE) },
-                                onCreateVideo = { viewModel.selectTab(StudioTab.VIDEO) }
+                                onCreateVideo = { viewModel.selectTab(StudioTab.VIDEO) },
+                                onReuseCloudProject = viewModel::reuseCloudProject,
+                                onDeleteCloudProject = viewModel::deleteCloudProject,
+                                onSignInSuccess = onSignInSuccess,
+                                onSignOut = onSignOut
                             )
                         }
                     }
@@ -209,7 +345,6 @@ fun EbdaaStudioApp(
             }
         }
 
-        // Fullscreen Media Preview / MP4 Player overlay
         previewItem?.let { item ->
             MediaPreviewScreen(
                 item = item,

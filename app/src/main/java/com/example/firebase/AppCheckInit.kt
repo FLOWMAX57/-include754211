@@ -23,7 +23,14 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         if (BuildConfig.DEBUG) {
+            val tokenPrefs = context.getSharedPreferences(
+                "$DEBUG_STORE_PREFIX${FirebaseApp.getInstance().persistenceKey}",
+                Context.MODE_PRIVATE
+            )
+            // رمز خاص بكل جهاز، يتسجل مرة واحدة في Firebase Console
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+                ?: tokenPrefs.getString(DEBUG_SECRET_KEY, null)
+                ?: java.util.UUID.randomUUID().toString()
 
             if (!debugToken.isNullOrEmpty()) {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
@@ -68,3 +75,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
+
+fun appCheckDebugToken(context: Context): String? = runCatching {
+    context.getSharedPreferences(
+        "$DEBUG_STORE_PREFIX${FirebaseApp.getInstance().persistenceKey}",
+        Context.MODE_PRIVATE
+    ).getString(DEBUG_SECRET_KEY, null)
+}.getOrNull()

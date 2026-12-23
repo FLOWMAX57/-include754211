@@ -101,6 +101,7 @@ fun ImageCreatorScreen(
     onSaveToPhone: (CreationItem) -> Unit,
     onEditCurrent: () -> Unit,
     onSendToVideo: (CreationItem) -> Unit,
+    onOpenPhotoToVideo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -132,6 +133,61 @@ fun ImageCreatorScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        if (!state.isFirebaseConfigured) {
+            item {
+                Surface(
+                    color = CinemaAmberContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, CinemaAmber.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .testTag("image_firebase_missing_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = "تنبيه ربط Firebase",
+                                tint = CinemaAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "توليد الصور يحتاج ربط Firebase",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CinemaAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "ملف الربط app/google-services.json غير موجود في هذه النسخة، لذلك لن يعمل توليد الصور أو تحسين الوصف بالذكاء الاصطناعي. صانع الفيديو من صور هاتفك ومعرض أعمالي يعملان بالكامل بدون Firebase.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                        OutlinedButton(
+                            onClick = onOpenPhotoToVideo,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MovieCreation,
+                                contentDescription = null,
+                                tint = ElectricTeal,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("الانتقال لصانع الفيديو من صورك", color = ElectricTeal)
+                        }
+                    }
+                }
             }
         }
 

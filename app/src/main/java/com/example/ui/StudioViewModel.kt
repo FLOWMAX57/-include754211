@@ -19,7 +19,14 @@ import com.example.data.StudioAspectRatio
 import com.example.data.StudioTemplate
 import com.example.data.VideoFilter
 import com.example.data.VideoScene
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.firebase.CloudProject
+import com.example.firebase.CloudProjectRepository
 import com.example.video.VideoRenderer
+import com.google.firebase.FirebaseApp
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,6 +36,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -51,7 +60,14 @@ enum class VideoMode(val labelAr: String) {
 enum class GalleryFilter(val labelAr: String) {
     ALL("الكل"),
     VIDEO("فيديوهات"),
-    IMAGE("صور")
+    IMAGE("صور"),
+    CLOUD("السحابة")
+}
+
+sealed interface CloudProjectsUiState {
+    data object Loading : CloudProjectsUiState
+    data class Success(val projects: List<CloudProject>) : CloudProjectsUiState
+    data class Error(val message: String) : CloudProjectsUiState
 }
 
 data class ImageCreatorState(
@@ -64,7 +80,8 @@ data class ImageCreatorState(
     val elapsedSeconds: Int = 0,
     val generatedBitmap: Bitmap? = null,
     val generatedItem: CreationItem? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isFirebaseConfigured: Boolean = true
 )
 
 data class VideoCreatorState(
@@ -83,25 +100,40 @@ data class VideoCreatorState(
     val renderProgress: Float = 0f,
     val renderStatus: String = "",
     val renderedItem: CreationItem? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isFirebaseConfigured: Boolean = true
 ) {
     val totalDurationSec: Float get() = scenes.sumOf { it.durationSec.toDouble() }.toFloat()
     val readySceneCount: Int get() = scenes.count { !it.imagePath.isNullOrBlank() }
 }
 
-class StudioViewModel(application: Application) : AndroidViewModel(application) {
+class StudioViewModel(
+    application: Application,
+    private val cloudRepository: CloudProjectRepository? = null
+) : AndroidViewModel(application) {
     private val aiService = AiStudioService()
     private val repository = CreationRepository(
         CreationDatabase.getInstance(application).creationDao()
     )
 
+    private val isFirebaseReady: Boolean = runCatching {
+        FirebaseApp.getApps(application).isNotEmpty()
+    }.getOrDefault(false)
+
     private val _currentTab = MutableStateFlow(StudioTab.HOME)
     val currentTab: StateFlow<StudioTab> = _currentTab.asStateFlow()
 
-    private val _imageState = MutableStateFlow(ImageCreatorState())
+    private val _imageState = MutableStateFlow(
+        ImageCreatorState(isFirebaseConfigured = isFirebaseReady)
+    )
     val imageState: StateFlow<ImageCreatorState> = _imageState.asStateFlow()
 
-    private val _videoState = MutableStateFlow(VideoCreatorState())
+    private val _videoState = MutableStateFlow(
+        VideoCreatorState(
+            mode = if (isFirebaseReady) VideoMode.AI_STORY else VideoMode.PHOTOS,
+            isFirebaseConfigured = isFirebaseReady
+        )
+    )
     val videoState: StateFlow<VideoCreatorState> = _videoState.asStateFlow()
 
     private val _galleryFilter = MutableStateFlow(GalleryFilter.ALL)
@@ -120,11 +152,37 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             initialValue = emptyList()
         )
 
+    val cloudProjectsState: StateFlow<CloudProjectsUiState> =
+        if (cloudRepository == null) {
+            MutableStateFlow<CloudProjectsUiState>(CloudProjectsUiState.Success(emptyList())).asStateFlow()
+        } else {
+            cloudRepository.observeProjects()
+                .map<List<CloudProject>, CloudProjectsUiState> { CloudProjectsUiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    emit(CloudProjectsUiState.Error(rootError.message ?: "تعذر تحميل مشاريع السحابة"))
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = CloudProjectsUiState.Loading
+                )
+        }
+
     private var timerJob: Job? = null
     private var renderJob: Job? = null
 
     fun selectTab(tab: StudioTab) {
         _currentTab.value = tab
+    }
+
+    fun openPhotoToVideoMode() {
+        _videoState.update { it.copy(mode = VideoMode.PHOTOS, errorMessage = null) }
+        _currentTab.value = StudioTab.VIDEO
     }
 
     fun openPreview(item: CreationItem) {
@@ -211,6 +269,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun enhanceImagePrompt() {
+        if (!isFirebaseReady) {
+            _imageState.update {
+                it.copy(
+                    errorMessage = "تحسين الوصف بالذكاء الاصطناعي يحتاج ربط Firebase (app/google-services.json)."
+                )
+            }
+            return
+        }
         val state = _imageState.value
         val idea = state.prompt.trim()
         if (idea.isBlank()) {
@@ -254,6 +320,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateImage() {
+        if (!isFirebaseReady) {
+            _imageState.update {
+                it.copy(
+                    errorMessage = "توليد وتعديل الصور بالذكاء الاصطناعي يحتاج ربط Firebase (app/google-services.json). يمكنك الآن استخدام صانع الفيديو من صور هاتفك بدون ربط."
+                )
+            }
+            return
+        }
         val state = _imageState.value
         val prompt = state.prompt.trim()
         if (prompt.isBlank()) {
@@ -310,6 +384,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val id = repository.saveCreation(newItem)
                 val persisted = newItem.copy(id = id)
+
+                // Sync metadata to user's Firestore library
+                cloudRepository?.saveProject(
+                    title = persisted.title,
+                    prompt = persisted.prompt,
+                    mediaKind = persisted.mediaKind,
+                    aspectRatio = persisted.aspectRatio,
+                    styleLabel = persisted.styleLabel
+                )
 
                 _imageState.update {
                     it.copy(
@@ -386,6 +469,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateStoryboard() {
+        if (!isFirebaseReady) {
+            _videoState.update {
+                it.copy(
+                    errorMessage = "توليد السيناريو بالذكاء الاصطناعي يحتاج ربط Firebase (app/google-services.json). اختر تبويب \"من صورك\" لصناعة فيديو MP4 مباشرة من هاتفك."
+                )
+            }
+            return
+        }
         val state = _videoState.value
         val idea = state.storyIdea.trim()
         if (idea.isBlank()) {
@@ -443,6 +534,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateImageForScene(sceneId: String) {
+        if (!isFirebaseReady) {
+            _videoState.update {
+                it.copy(
+                    errorMessage = "توليد صور المشاهد بالذكاء يحتاج ربط Firebase (app/google-services.json). يمكنك اختيار صورة من هاتفك بدلاً من ذلك."
+                )
+            }
+            return
+        }
         val target = _videoState.value.scenes.find { it.id == sceneId } ?: return
         val prompt = target.imagePrompt.ifBlank { target.caption }
         if (prompt.isBlank()) {
@@ -481,6 +580,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateAllMissingSceneImages() {
+        if (!isFirebaseReady) {
+            _videoState.update {
+                it.copy(
+                    errorMessage = "توليد صور المشاهد بالذكاء يحتاج ربط Firebase (app/google-services.json). يمكنك إضافة صور من هاتفك مباشرة."
+                )
+            }
+            return
+        }
         if (_videoState.value.isBatchGeneratingScenes) return
         val missing = _videoState.value.scenes.filter { it.imagePath.isNullOrBlank() }
         if (missing.isEmpty()) {
@@ -611,7 +718,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearVideoDraft() {
-        _videoState.update { VideoCreatorState(mode = it.mode) }
+        _videoState.update {
+            VideoCreatorState(
+                mode = it.mode,
+                isFirebaseConfigured = isFirebaseReady
+            )
+        }
     }
 
     fun renderVideo() {
@@ -663,6 +775,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val id = repository.saveCreation(item)
                 val saved = item.copy(id = id)
+
+                // Sync video project metadata to user's Firestore library
+                cloudRepository?.saveProject(
+                    title = saved.title,
+                    prompt = saved.prompt,
+                    mediaKind = saved.mediaKind,
+                    aspectRatio = saved.aspectRatio,
+                    styleLabel = saved.styleLabel,
+                    durationMs = saved.durationMs,
+                    storyboardHook = state.storyboardHook
+                )
 
                 _videoState.update {
                     it.copy(
@@ -726,11 +849,71 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun reuseCloudProject(project: CloudProject) {
+        if (project.isVideoKind) {
+            _videoState.update {
+                it.copy(
+                    mode = VideoMode.AI_STORY,
+                    storyIdea = project.prompt,
+                    aspectRatio = StudioAspectRatio.fromId(project.aspectRatio),
+                    errorMessage = null
+                )
+            }
+            _currentTab.value = StudioTab.VIDEO
+        } else {
+            _imageState.update {
+                it.copy(
+                    prompt = project.prompt,
+                    selectedRatio = StudioAspectRatio.fromId(project.aspectRatio),
+                    errorMessage = null
+                )
+            }
+            _currentTab.value = StudioTab.IMAGE
+        }
+        _toastMessage.tryEmit("تم تحميل الوصف في الاستوديو")
+    }
+
+    fun deleteCloudProject(project: CloudProject) {
+        val repo = cloudRepository ?: return
+        viewModelScope.launch {
+            repo.deleteProject(project.id)
+                .onSuccess { _toastMessage.tryEmit("تم حذف المشروع من السحابة") }
+                .onFailure { _toastMessage.tryEmit("تعذر حذف المشروع من السحابة") }
+        }
+    }
+
+    fun syncLocalItemToCloud(item: CreationItem) {
+        val repo = cloudRepository ?: return
+        viewModelScope.launch {
+            repo.saveProject(
+                title = item.title,
+                prompt = item.prompt,
+                mediaKind = item.mediaKind,
+                aspectRatio = item.aspectRatio,
+                styleLabel = item.styleLabel,
+                durationMs = item.durationMs
+            ).onSuccess {
+                _toastMessage.tryEmit("تمت مزامنة الوصف إلى السحابة")
+            }.onFailure {
+                _toastMessage.tryEmit("تعذرت المزامنة مع السحابة")
+            }
+        }
+    }
+
     private fun updateScene(sceneId: String, transform: (VideoScene) -> VideoScene) {
         _videoState.update { state ->
             state.copy(
                 scenes = state.scenes.map { if (it.id == sceneId) transform(it) else it }
             )
+        }
+    }
+
+    companion object {
+        fun provideFactory(
+            application: Application,
+            cloudRepository: CloudProjectRepository?
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { StudioViewModel(application, cloudRepository) }
         }
     }
 }
