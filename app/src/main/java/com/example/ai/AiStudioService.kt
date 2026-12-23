@@ -28,6 +28,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AiStudioService"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -172,25 +173,29 @@ class AiStudioService {
         )
     }
 
+    private val imageModelCache = ConcurrentHashMap<StudioAspectRatio, GenerativeModel>()
+
     private fun createImageModel(aspectRatio: StudioAspectRatio): GenerativeModel {
-        val sdkRatio = when (aspectRatio) {
-            StudioAspectRatio.SQUARE -> AspectRatio.SQUARE_1x1
-            StudioAspectRatio.REELS -> AspectRatio.PORTRAIT_9x16
-            StudioAspectRatio.LANDSCAPE -> AspectRatio.LANDSCAPE_16x9
-            StudioAspectRatio.PORTRAIT -> AspectRatio.PORTRAIT_3x4
-            StudioAspectRatio.CLASSIC -> AspectRatio.LANDSCAPE_4x3
+        return imageModelCache.getOrPut(aspectRatio) {
+            val sdkRatio = when (aspectRatio) {
+                StudioAspectRatio.SQUARE -> AspectRatio.SQUARE_1x1
+                StudioAspectRatio.REELS -> AspectRatio.PORTRAIT_9x16
+                StudioAspectRatio.LANDSCAPE -> AspectRatio.LANDSCAPE_16x9
+                StudioAspectRatio.PORTRAIT -> AspectRatio.PORTRAIT_3x4
+                StudioAspectRatio.CLASSIC -> AspectRatio.LANDSCAPE_4x3
+            }
+            val config = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+                imageConfig = ImageConfig.builder()
+                    .setAspectRatio(sdkRatio)
+                    .setImageSize(ImageSize.SIZE_1K)
+                    .build()
+            }
+            Firebase.ai.generativeModel(
+                modelName = "gemini-nano-banana-2.1",
+                generationConfig = config
+            )
         }
-        val config = generationConfig {
-            responseModalities = listOf(ResponseModality.IMAGE)
-            imageConfig = ImageConfig.builder()
-                .setAspectRatio(sdkRatio)
-                .setImageSize(ImageSize.SIZE_1K)
-                .build()
-        }
-        return Firebase.ai.generativeModel(
-            modelName = "gemini-nano-banana-2.1",
-            generationConfig = config
-        )
     }
 
     suspend fun enhancePromptStream(

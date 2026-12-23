@@ -21,10 +21,13 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Accept Android SDK licenses
+      - name: Check environment & accept Android SDK licenses
+        shell: bash
         run: |
           SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           echo "Using runner Android SDK at: $SDK_DIR"
+          ls -la "$SDK_DIR/platforms" 2>&1 || true
+          ls -la app/google-services.json app/src/main/res/values/firebase_applet_config.xml 2>&1 || true
           if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           elif command -v sdkmanager >/dev/null 2>&1; then
@@ -35,13 +38,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare debug keystore
+        shell: bash
         run: |
           if [ -f "debug.keystore" ]; then
             echo "debug.keystore already present"
-          elif [ -f "debug.keystore.base64" ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Decoded debug.keystore from debug.keystore.base64"
+          elif [ -f "debug.keystore.base64" ] && tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            echo "Decoded and verified debug.keystore from debug.keystore.base64"
           else
+            rm -f debug.keystore
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -55,11 +59,14 @@ jobs:
           fi
 
       - name: Build Debug APK
+        shell: bash
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
           ls -lh app/build/outputs/apk/debug/
-          cp app/build/outputs/apk/debug/app-debug.apk EbdaaStudio-debug.apk
+          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+          test -n "$APK_PATH"
+          cp "$APK_PATH" EbdaaStudio-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

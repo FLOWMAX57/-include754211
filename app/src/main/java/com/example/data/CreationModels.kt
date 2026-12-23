@@ -93,6 +93,56 @@ enum class VideoFilter(
     NOIR("noir", "أبيض وأسود")
 }
 
+enum class VideoQuality(
+    val id: String,
+    val labelAr: String,
+    val hintAr: String,
+    val fps: Int,
+    val bitrate: Int,
+    val shortSide: Int,
+    val longSide: Int,
+    val squareSide: Int,
+    val portraitShort: Int,
+    val portraitLong: Int
+) {
+    FAST(
+        id = "fast",
+        labelAr = "سريع",
+        hintAr = "تصدير فائق السرعة",
+        fps = 18,
+        bitrate = 1_800_000,
+        shortSide = 480,
+        longSide = 848,
+        squareSide = 544,
+        portraitShort = 480,
+        portraitLong = 640
+    ),
+    BALANCED(
+        id = "balanced",
+        labelAr = "متوازن",
+        hintAr = "جودة وسرعة ممتازة",
+        fps = 24,
+        bitrate = 2_400_000,
+        shortSide = 544,
+        longSide = 960,
+        squareSide = 640,
+        portraitShort = 544,
+        portraitLong = 720
+    ),
+    HIGH(
+        id = "high",
+        labelAr = "عالي HD",
+        hintAr = "أعلى وضوح",
+        fps = 24,
+        bitrate = 3_600_000,
+        shortSide = 720,
+        longSide = 1280,
+        squareSide = 720,
+        portraitShort = 720,
+        portraitLong = 960
+    )
+}
+
 data class VideoScene(
     val id: String,
     val caption: String = "",

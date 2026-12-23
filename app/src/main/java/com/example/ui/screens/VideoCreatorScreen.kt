@@ -75,6 +75,7 @@ import com.example.data.SceneMotion
 import com.example.data.SceneTransition
 import com.example.data.StudioAspectRatio
 import com.example.data.VideoFilter
+import com.example.data.VideoQuality
 import com.example.data.VideoScene
 import com.example.data.quickVideoIdeas
 import com.example.ui.VideoCreatorState
@@ -112,6 +113,7 @@ fun VideoCreatorScreen(
     onSelectRatio: (StudioAspectRatio) -> Unit,
     onSelectTransition: (SceneTransition) -> Unit,
     onSelectFilter: (VideoFilter) -> Unit,
+    onSelectQuality: (VideoQuality) -> Unit,
     onRenderVideo: () -> Unit,
     onCancelRender: () -> Unit,
     onClearDraft: () -> Unit,
@@ -536,9 +538,11 @@ fun VideoCreatorScreen(
                     ratio = state.aspectRatio,
                     transition = state.transition,
                     filter = state.filter,
+                    quality = state.quality,
                     onSelectRatio = onSelectRatio,
                     onSelectTransition = onSelectTransition,
-                    onSelectFilter = onSelectFilter
+                    onSelectFilter = onSelectFilter,
+                    onSelectQuality = onSelectQuality
                 )
             }
 
@@ -608,7 +612,7 @@ fun VideoCreatorScreen(
                         Icon(Icons.Default.MovieCreation, contentDescription = null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "تصدير الفيديو MP4 (${state.readySceneCount}/${state.scenes.size} جاهز)",
+                            text = "تصدير ${state.quality.labelAr} MP4 (${state.readySceneCount}/${state.scenes.size} جاهز)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -910,9 +914,11 @@ private fun VideoSettingsCard(
     ratio: StudioAspectRatio,
     transition: SceneTransition,
     filter: VideoFilter,
+    quality: VideoQuality,
     onSelectRatio: (StudioAspectRatio) -> Unit,
     onSelectTransition: (SceneTransition) -> Unit,
-    onSelectFilter: (VideoFilter) -> Unit
+    onSelectFilter: (VideoFilter) -> Unit,
+    onSelectQuality: (VideoQuality) -> Unit
 ) {
     Surface(
         color = StudioSurface,
@@ -930,6 +936,22 @@ private fun VideoSettingsCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White
             )
+
+            Text("السرعة والجودة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(VideoQuality.entries, key = { it.id }) { q ->
+                    FilterChip(
+                        selected = q == quality,
+                        onClick = { onSelectQuality(q) },
+                        label = { Text("${q.labelAr} (${q.fps}fps)") },
+                        modifier = Modifier.testTag("video_quality_${q.id}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricTealContainer,
+                            selectedLabelColor = ElectricTeal
+                        )
+                    )
+                }
+            }
 
             Text("مقاس الفيديو", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
