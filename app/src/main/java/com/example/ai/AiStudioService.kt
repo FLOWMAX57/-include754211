@@ -331,7 +331,7 @@ class AiStudioService {
                 e is QuotaExceededException || "429" in lower || "quota" in lower || "resource_exhausted" in lower ->
                     "تم تجاوز حد الاستخدام مؤقتاً. انتظر قليلاً ثم حاول مرة أخرى أو تحقق من خطة Firebase (Blaze)."
                 "app check" in lower || "403" in lower ->
-                    "فشل التحقق من أمان App Check (403). تأكد من تفعيل Firebase AI Logic وإعادة المحاولة."
+                    "رفض الوصول (403). تأكد من تسجيل رمز App Check وتفعيل Firebase AI Logic. التفاصيل: ${msg.take(400)}"
                 msg.isNotBlank() -> msg.take(220)
                 else -> "حدث خطأ غير متوقع أثناء التوليد."
             }
