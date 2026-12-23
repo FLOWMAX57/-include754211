@@ -1,0 +1,45 @@
+name: Build APK
+on:
+  push:
+    branches: [main, build-apk]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      # نحتفظ بنفس مفتاح التوقيع بين البناءات عشان التحديث يتثبت فوق القديم
+      - uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: debug-keystore-v1
+      - name: Create debug keystore
+        run: |
+          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          keytool -list -v -keystore debug.keystore -storepass android | grep -E "SHA-?(1|256):"
+      - name: Build
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ebdaa-studio.apk
+          gh release view apk-latest >/dev/null 2>&1 || gh release create apk-latest --target "$GITHUB_SHA" --title "ستوديو إبداع" --notes "ملف APK للتثبيت على أندرويد 7 فأحدث"
+          gh release upload apk-latest ebdaa-studio.apk --clobber

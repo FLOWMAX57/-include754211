@@ -314,6 +314,8 @@ class AiStudioService {
             val msg = e.localizedMessage.orEmpty()
             val lower = msg.lowercase()
             return when {
+                "firebaseapp" in lower ->
+                    "ميزات الذكاء الاصطناعي لسه ما مفعّلة: التطبيق محتاج ملف إعداد Firebase (google-services.json)."
                 e is TimeoutCancellationException || e is RequestTimeoutException ->
                     "انتهت مهلة التوليد. يُرجى المحاولة مرة أخرى."
                 e is QuotaExceededException || "429" in lower || "quota" in lower || "resource_exhausted" in lower ->
