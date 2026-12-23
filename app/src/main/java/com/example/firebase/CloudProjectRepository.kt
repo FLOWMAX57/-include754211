@@ -45,9 +45,23 @@ class CloudProjectRepository(private val db: FirebaseFirestore) {
 
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
+            context.applicationContext.getString(R.string.firestore_database_id).also { dbId ->
+                require(dbId.isNotBlank()) {
+                    "إعدادات قاعدة البيانات السحابية غير موجودة (firebase_applet_config.xml)."
+                }
+            }
         )
     )
+
+    companion object {
+        fun createOrNull(context: Context): CloudProjectRepository? {
+            val dbId = runCatching {
+                context.applicationContext.getString(R.string.firestore_database_id)
+            }.getOrDefault("")
+            if (dbId.isBlank()) return null
+            return CloudProjectRepository(FirebaseFirestore.getInstance(dbId))
+        }
+    }
 
     private val auth = Firebase.auth
 

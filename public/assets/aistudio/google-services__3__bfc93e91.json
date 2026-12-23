@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "179077214529",
+    "project_id": "flowdd",
+    "storage_bucket": "flowdd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:179077214529:android:f606a3f38d14f5e4e3b1c0",
+        "android_client_info": {
+          "package_name": "com.aistudio.ebdaastudio.kxmpzq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "179077214529-4sciaoc6elfqgsbevrbei1r9sg8k4g5u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD-Lc0D4bZxcuaoh6n3FycWo9S2Vg2Hc_8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "179077214529-4sciaoc6elfqgsbevrbei1r9sg8k4g5u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:179077214529:android:4df70d10a3c738fce3b1c0",
+        "android_client_info": {
+          "package_name": "com.lowgg"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "179077214529-4sciaoc6elfqgsbevrbei1r9sg8k4g5u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD-Lc0D4bZxcuaoh6n3FycWo9S2Vg2Hc_8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "179077214529-4sciaoc6elfqgsbevrbei1r9sg8k4g5u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

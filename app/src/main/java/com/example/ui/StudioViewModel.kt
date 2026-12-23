@@ -18,6 +18,7 @@ import com.example.data.SceneTransition
 import com.example.data.StudioAspectRatio
 import com.example.data.StudioTemplate
 import com.example.data.VideoFilter
+import com.example.data.VideoQuality
 import com.example.data.VideoScene
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -28,7 +29,11 @@ import com.example.video.VideoRenderer
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +46,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "StudioViewModel"
 
@@ -96,6 +104,7 @@ data class VideoCreatorState(
     val aspectRatio: StudioAspectRatio = StudioAspectRatio.REELS,
     val transition: SceneTransition = SceneTransition.CROSSFADE,
     val filter: VideoFilter = VideoFilter.WARM_CINEMA,
+    val quality: VideoQuality = VideoQuality.BALANCED,
     val isRendering: Boolean = false,
     val renderProgress: Float = 0f,
     val renderStatus: String = "",
@@ -174,6 +183,7 @@ class StudioViewModel(
         }
 
     private var timerJob: Job? = null
+    private var imageJob: Job? = null
     private var renderJob: Job? = null
 
     fun selectTab(tab: StudioTab) {
@@ -359,7 +369,8 @@ class StudioViewModel(
             }
         }
 
-        viewModelScope.launch {
+        imageJob?.cancel()
+        imageJob = viewModelScope.launch {
             try {
                 val bitmap = if (state.referenceBitmap != null) {
                     aiService.editImage(state.referenceBitmap, prompt, state.selectedRatio)
@@ -404,6 +415,7 @@ class StudioViewModel(
                 }
                 _toastMessage.tryEmit("تم إنشاء الصورة وحفظها في أعمالي!")
             } catch (e: CancellationException) {
+                _imageState.update { it.copy(isGenerating = false) }
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Image generation failed", e)
@@ -417,6 +429,13 @@ class StudioViewModel(
                 timerJob?.cancel()
             }
         }
+    }
+
+    fun cancelImageGeneration() {
+        timerJob?.cancel()
+        imageJob?.cancel()
+        imageJob = null
+        _imageState.update { it.copy(isGenerating = false, elapsedSeconds = 0) }
     }
 
     fun sendImageToVideo(item: CreationItem) {
@@ -466,6 +485,10 @@ class StudioViewModel(
 
     fun setVideoFilter(filter: VideoFilter) {
         _videoState.update { it.copy(filter = filter) }
+    }
+
+    fun setVideoQuality(quality: VideoQuality) {
+        _videoState.update { it.copy(quality = quality) }
     }
 
     fun generateStoryboard() {
@@ -598,37 +621,46 @@ class StudioViewModel(
 
         viewModelScope.launch {
             _videoState.update { it.copy(isBatchGeneratingScenes = true, errorMessage = null) }
-            var hadError = false
-            for (scene in missing) {
-                val prompt = scene.imagePrompt.ifBlank { scene.caption }
-                if (prompt.isBlank()) continue
-                updateScene(scene.id) { it.copy(isGeneratingImage = true, generationError = null) }
-                try {
-                    val bmp = aiService.generateSceneImage(prompt, ratio)
-                    val file = MediaStorageHelper.saveBitmapInternal(getApplication(), bmp, prefix = "ai_scene")
-                    bmp.recycle()
-                    updateScene(scene.id) {
-                        it.copy(
-                            imagePath = file.absolutePath,
-                            isGeneratingImage = false,
-                            generationError = null
-                        )
+            val hadError = AtomicBoolean(false)
+            val semaphore = Semaphore(permits = 2)
+
+            coroutineScope {
+                missing.map { scene ->
+                    async {
+                        val prompt = scene.imagePrompt.ifBlank { scene.caption }
+                        if (prompt.isBlank()) return@async
+                        semaphore.withPermit {
+                            if (hadError.get()) return@withPermit
+                            updateScene(scene.id) { it.copy(isGeneratingImage = true, generationError = null) }
+                            try {
+                                val bmp = aiService.generateSceneImage(prompt, ratio)
+                                val file = MediaStorageHelper.saveBitmapInternal(getApplication(), bmp, prefix = "ai_scene")
+                                bmp.recycle()
+                                updateScene(scene.id) {
+                                    it.copy(
+                                        imagePath = file.absolutePath,
+                                        isGeneratingImage = false,
+                                        generationError = null
+                                    )
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                hadError.set(true)
+                                val msg = AiStudioService.readableArabicError(e)
+                                Log.e(TAG, "Batch scene image failed", e)
+                                updateScene(scene.id) {
+                                    it.copy(isGeneratingImage = false, generationError = msg)
+                                }
+                                _videoState.update { it.copy(errorMessage = msg) }
+                            }
+                        }
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    hadError = true
-                    val msg = AiStudioService.readableArabicError(e)
-                    Log.e(TAG, "Batch scene image failed", e)
-                    updateScene(scene.id) {
-                        it.copy(isGeneratingImage = false, generationError = msg)
-                    }
-                    _videoState.update { it.copy(errorMessage = msg) }
-                    break // Stop fast so we don't spam errors (e.g., billing/quota/403)
-                }
+                }.awaitAll()
             }
+
             _videoState.update { it.copy(isBatchGeneratingScenes = false) }
-            if (!hadError) {
+            if (!hadError.get()) {
                 _toastMessage.tryEmit("تم توليد صور جميع المشاهد! اضغط تصدير الفيديو الآن")
             }
         }
@@ -636,33 +668,35 @@ class StudioViewModel(
 
     fun addPhotosToVideo(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val baseCount = _videoState.value.scenes.size
         viewModelScope.launch {
-            val newScenes = mutableListOf<VideoScene>()
-            for ((index, uri) in uris.withIndex()) {
-                runCatching {
-                    MediaStorageHelper.copyUriToInternal(getApplication(), uri)
-                }.onSuccess { file ->
-                    newScenes.add(
-                        VideoScene(
-                            id = UUID.randomUUID().toString(),
-                            caption = "",
-                            imagePath = file.absolutePath,
-                            durationSec = 3.0f,
-                            motion = SceneMotion.entries[(_videoState.value.scenes.size + index) % 4]
-                        )
-                    )
-                }
+            val imported = coroutineScope {
+                uris.mapIndexed { index, uri ->
+                    async(Dispatchers.IO) {
+                        runCatching {
+                            val file = MediaStorageHelper.copyUriToInternal(getApplication(), uri)
+                            VideoScene(
+                                id = UUID.randomUUID().toString(),
+                                caption = "",
+                                imagePath = file.absolutePath,
+                                durationSec = 3.0f,
+                                motion = SceneMotion.entries[(baseCount + index) % 4]
+                            )
+                        }.getOrNull()
+                    }
+                }.awaitAll().filterNotNull()
             }
-            if (newScenes.isNotEmpty()) {
+
+            if (imported.isNotEmpty()) {
                 _videoState.update {
                     it.copy(
                         mode = VideoMode.PHOTOS,
-                        scenes = it.scenes + newScenes,
+                        scenes = it.scenes + imported,
                         errorMessage = null
                     )
                 }
                 _currentTab.value = StudioTab.VIDEO
-                _toastMessage.tryEmit("تمت إضافة ${newScenes.size} صور إلى الفيديو")
+                _toastMessage.tryEmit("تمت إضافة ${imported.size} صور إلى الفيديو")
             } else {
                 _toastMessage.tryEmit("تعذر قراءة الصور المختارة")
             }
@@ -754,6 +788,7 @@ class StudioViewModel(
                     aspectRatio = state.aspectRatio,
                     transition = state.transition,
                     filter = state.filter,
+                    quality = state.quality,
                     onProgress = { progress, status ->
                         _videoState.update {
                             it.copy(renderProgress = progress, renderStatus = status)

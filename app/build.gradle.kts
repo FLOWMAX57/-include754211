@@ -20,6 +20,21 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Allow GitHub/external builds to compile when Firebase config files are omitted;
+    // runtime guards keep offline photo-to-video working while clearly disabling cloud AI/Sign-In.
+    val googleServicesFile = file("google-services.json")
+    val hasDefaultWebClientId = googleServicesFile.exists() &&
+      Regex("\"client_type\"\\s*:\\s*3").containsMatchIn(googleServicesFile.readText())
+    if (!hasDefaultWebClientId) {
+      resValue("string", "default_web_client_id", "")
+    }
+    val firebaseAppletConfigFile = file("src/main/res/values/firebase_applet_config.xml")
+    val hasFirestoreDatabaseId = firebaseAppletConfigFile.exists() &&
+      firebaseAppletConfigFile.readText().contains("name=\"firestore_database_id\"")
+    if (!hasFirestoreDatabaseId) {
+      resValue("string", "firestore_database_id", "")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -62,6 +77,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    resValues = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {

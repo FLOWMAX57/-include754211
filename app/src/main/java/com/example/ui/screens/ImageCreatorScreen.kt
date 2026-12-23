@@ -98,6 +98,7 @@ fun ImageCreatorScreen(
     onClearReference: () -> Unit,
     onEnhancePrompt: () -> Unit,
     onGenerate: () -> Unit,
+    onCancelGenerate: () -> Unit,
     onSaveToPhone: (CreationItem) -> Unit,
     onEditCurrent: () -> Unit,
     onSendToVideo: (CreationItem) -> Unit,
@@ -491,7 +492,8 @@ fun ImageCreatorScreen(
             item {
                 ShimmerGeneratingCard(
                     aspectRatio = state.selectedRatio,
-                    elapsedSeconds = state.elapsedSeconds
+                    elapsedSeconds = state.elapsedSeconds,
+                    onCancel = onCancelGenerate
                 )
             }
         }
@@ -606,7 +608,8 @@ private fun ReferenceImageStrip(
 @Composable
 private fun ShimmerGeneratingCard(
     aspectRatio: StudioAspectRatio,
-    elapsedSeconds: Int
+    elapsedSeconds: Int,
+    onCancel: () -> Unit
 ) {
     val transition = rememberInfiniteTransition(label = "shimmer")
     val shift by transition.animateFloat(
@@ -662,6 +665,19 @@ private fun ShimmerGeneratingCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.testTag("cancel_image_generation_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "إلغاء",
+                    tint = ErrorCoral,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("إلغاء الإنشاء", color = ErrorCoral)
+            }
         }
     }
 }

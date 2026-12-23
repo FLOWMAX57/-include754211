@@ -187,7 +187,7 @@ private fun AppEntryPoint() {
     key(sessionKey) {
         val cloudRepo = remember(sessionKey) {
             if (signedInUser != null && signedInUser.uid.isNotBlank()) {
-                CloudProjectRepository(application)
+                CloudProjectRepository.createOrNull(application)
             } else {
                 null
             }
@@ -294,6 +294,7 @@ fun EbdaaStudioApp(
                                 onClearReference = viewModel::clearReferenceImage,
                                 onEnhancePrompt = viewModel::enhanceImagePrompt,
                                 onGenerate = viewModel::generateImage,
+                                onCancelGenerate = viewModel::cancelImageGeneration,
                                 onSaveToPhone = viewModel::exportItemToPhoneGallery,
                                 onEditCurrent = viewModel::startEditingCurrentImage,
                                 onSendToVideo = viewModel::sendImageToVideo,
@@ -318,6 +319,7 @@ fun EbdaaStudioApp(
                                 onSelectRatio = viewModel::setVideoAspectRatio,
                                 onSelectTransition = viewModel::setVideoTransition,
                                 onSelectFilter = viewModel::setVideoFilter,
+                                onSelectQuality = viewModel::setVideoQuality,
                                 onRenderVideo = viewModel::renderVideo,
                                 onCancelRender = viewModel::cancelRender,
                                 onClearDraft = viewModel::clearVideoDraft,
