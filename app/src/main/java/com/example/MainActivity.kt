@@ -30,10 +30,12 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MovieCreation
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -71,6 +73,7 @@ import com.example.ui.StudioViewModel
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.HomeStudioScreen
 import com.example.ui.screens.ImageCreatorScreen
+import com.example.ui.screens.LearnAndHooksScreen
 import com.example.ui.screens.MediaPreviewScreen
 import com.example.ui.screens.VideoCreatorScreen
 import com.example.ui.theme.CinemaAmber
@@ -226,6 +229,7 @@ fun EbdaaStudioApp(
     val cloudState by viewModel.cloudProjectsState.collectAsStateWithLifecycle()
     val galleryFilter by viewModel.galleryFilter.collectAsStateWithLifecycle()
     val previewItem by viewModel.previewItem.collectAsStateWithLifecycle()
+    val openHooksSignal by viewModel.openHooksSignal.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -278,16 +282,28 @@ fun EbdaaStudioApp(
                         when (tab) {
                             StudioTab.HOME -> HomeStudioScreen(
                                 recentCreations = creations,
-                                onOpenImageCreator = { viewModel.selectTab(StudioTab.IMAGE) },
+                                onOpenFreeDesigner = viewModel::openFreeDesigner,
+                                onOpenAiImageCreator = viewModel::openAiImageCreator,
                                 onOpenVideoCreator = { viewModel.selectTab(StudioTab.VIDEO) },
                                 onPickPhotosForVideo = viewModel::addPhotosToVideo,
-                                onSelectTemplate = viewModel::applyTemplate,
+                                onSelectTemplate = viewModel::applyLibraryTemplate,
                                 onOpenPreview = viewModel::openPreview,
-                                onOpenGallery = { viewModel.selectTab(StudioTab.GALLERY) }
+                                onOpenGallery = { viewModel.selectTab(StudioTab.GALLERY) },
+                                onOpenLearnAndHooks = { hooksFirst -> viewModel.openLearn(hooksFirst) }
                             )
 
                             StudioTab.IMAGE -> ImageCreatorScreen(
                                 state = imageState,
+                                onSelectMode = viewModel::setImageCreatorMode,
+                                onDesignerHeadlineChange = viewModel::updateDesignerHeadline,
+                                onDesignerSubtitleChange = viewModel::updateDesignerSubtitle,
+                                onDesignerBadgeChange = viewModel::updateDesignerBadge,
+                                onSelectDesignerTheme = viewModel::selectDesignerTheme,
+                                onSelectDesignerFrame = viewModel::selectDesignerFrame,
+                                onToggleDesignerAlignCenter = viewModel::setDesignerAlignCenter,
+                                onPickDesignerBgUri = viewModel::setDesignerBackgroundFromUri,
+                                onClearDesignerBg = viewModel::clearDesignerBackground,
+                                onExportFreeDesign = viewModel::exportFreeDesign,
                                 onPromptChange = viewModel::updateImagePrompt,
                                 onSelectStyle = viewModel::selectImageStyle,
                                 onSelectRatio = viewModel::selectImageRatio,
@@ -308,11 +324,15 @@ fun EbdaaStudioApp(
                                 onStoryIdeaChange = viewModel::updateStoryIdea,
                                 onSceneCountChange = viewModel::setSceneCount,
                                 onGenerateStoryboard = viewModel::generateStoryboard,
+                                onCreateFreeAiVideo = viewModel::createFreeAiVideo,
+                                onFillFreeSlides = viewModel::fillMissingScenesWithFreeSlides,
                                 onGenerateAllScenes = viewModel::generateAllMissingSceneImages,
                                 onGenerateSingleScene = viewModel::generateImageForScene,
                                 onAddPhotos = viewModel::addPhotosToVideo,
                                 onReplaceScenePhoto = viewModel::replaceSceneImageFromUri,
                                 onUpdateCaption = viewModel::updateSceneCaption,
+                                onUpdateVoiceover = viewModel::updateSceneVoiceover,
+                                onPreviewVoiceover = viewModel::previewSceneVoiceover,
                                 onUpdateDuration = viewModel::updateSceneDuration,
                                 onUpdateMotion = viewModel::updateSceneMotion,
                                 onMoveScene = viewModel::moveScene,
@@ -321,10 +341,25 @@ fun EbdaaStudioApp(
                                 onSelectTransition = viewModel::setVideoTransition,
                                 onSelectFilter = viewModel::setVideoFilter,
                                 onSelectQuality = viewModel::setVideoQuality,
+                                onToggleVoiceover = viewModel::setEnableVoiceover,
+                                onSelectVoiceStyle = viewModel::setVoiceStyle,
+                                onSelectVoicePitch = viewModel::setVoicePitch,
                                 onRenderVideo = viewModel::renderVideo,
                                 onCancelRender = viewModel::cancelRender,
                                 onClearDraft = viewModel::clearVideoDraft,
-                                onOpenRenderedPreview = viewModel::openPreview
+                                onOpenRenderedPreview = viewModel::openPreview,
+                                onOpenHooks = { viewModel.openLearn(showHooksFirst = true) }
+                            )
+
+                            StudioTab.LEARN -> LearnAndHooksScreen(
+                                openHooksSignal = openHooksSignal,
+                                onTutorialAction = viewModel::handleTutorialAction,
+                                onMakeVideoFromTutorial = viewModel::createVideoDraftFromTutorial,
+                                onUseHookForVideo = viewModel::useHookForVideo,
+                                onUseHookForDesigner = viewModel::useHookForDesigner,
+                                onSpeakText = viewModel::speakGuideText,
+                                onStopSpeech = viewModel::stopGuideSpeech,
+                                onShowMessage = viewModel::showMessage
                             )
 
                             StudioTab.GALLERY -> GalleryScreen(
@@ -379,19 +414,23 @@ private fun StudioBottomNav(
                 StudioTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
                 StudioTab.IMAGE -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                 StudioTab.VIDEO -> if (selected) Icons.Filled.MovieCreation else Icons.Outlined.MovieCreation
+                StudioTab.LEARN -> if (selected) Icons.Filled.School else Icons.Outlined.School
                 StudioTab.GALLERY -> if (selected) Icons.Filled.Collections else Icons.Outlined.Collections
             }
-            val activeTint = if (tab == StudioTab.VIDEO) ElectricTeal else CinemaAmber
+            val activeTint = when (tab) {
+                StudioTab.VIDEO, StudioTab.LEARN -> ElectricTeal
+                else -> CinemaAmber
+            }
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
                 icon = { Icon(imageVector = icon, contentDescription = tab.labelAr) },
-                label = { Text(text = tab.labelAr, style = MaterialTheme.typography.labelSmall) },
+                label = { Text(text = tab.labelAr, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                 modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = activeTint,
                     selectedTextColor = activeTint,
-                    indicatorColor = if (tab == StudioTab.VIDEO) ElectricTeal.copy(alpha = 0.16f) else CinemaAmberContainer,
+                    indicatorColor = if (tab == StudioTab.VIDEO || tab == StudioTab.LEARN) ElectricTeal.copy(alpha = 0.16f) else CinemaAmberContainer,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -416,6 +455,7 @@ private fun StudioNavRail(
                 StudioTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
                 StudioTab.IMAGE -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                 StudioTab.VIDEO -> if (selected) Icons.Filled.MovieCreation else Icons.Outlined.MovieCreation
+                StudioTab.LEARN -> if (selected) Icons.Filled.School else Icons.Outlined.School
                 StudioTab.GALLERY -> if (selected) Icons.Filled.Collections else Icons.Outlined.Collections
             }
             NavigationRailItem(
