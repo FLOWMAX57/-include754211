@@ -33,8 +33,8 @@ jobs:
           key: debug-keystore-v1
       - name: Create debug keystore
         run: |
-          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          # مفتاح جديد معناه التحديث ما هيتثبت فوق النسخة القديمة، فنوقف البناء
+          [ -f debug.keystore ] || { echo "::error::signing key missing from cache"; exit 1; }
           keytool -list -v -keystore debug.keystore -storepass android | grep -E "SHA-?(1|256):"
       - name: Build
         run: gradle :app:assembleDebug --no-daemon --stacktrace
@@ -45,3 +45,4 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ebdaa-studio.apk
           gh release view apk-latest >/dev/null 2>&1 || gh release create apk-latest --target "$GITHUB_SHA" --title "ستوديو إبداع" --notes "ملف APK للتثبيت على أندرويد 7 فأحدث"
           gh release upload apk-latest ebdaa-studio.apk --clobber
+          gh release edit apk-latest --notes "ملف APK للتثبيت على أندرويد 7 فأحدث - build:$GITHUB_RUN_NUMBER"

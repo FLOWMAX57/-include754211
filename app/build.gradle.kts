@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.ebdaastudio.kxmpzq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
+    versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

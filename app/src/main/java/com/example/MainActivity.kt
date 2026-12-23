@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
             EbdaaStudioTheme {
                 AppEntryPoint()
                 AppCheckTokenDialog()
+                UpdateDialog()
             }
         }
     }
