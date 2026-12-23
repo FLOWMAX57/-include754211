@@ -313,18 +313,21 @@ class AiStudioService {
         fun readableArabicError(e: Throwable): String {
             val msg = e.localizedMessage.orEmpty()
             val lower = msg.lowercase()
+            Log.w(TAG, "AI error details: $msg", e)
             return when {
                 "firebaseapp" in lower && ("not initialized" in lower || "default" in lower) ->
                     "ميزات الذكاء الاصطناعي تحتاج ملف ربط Firebase (app/google-services.json). يمكنك الآن استخدام صانع الفيديو من صور هاتفك ومعرض أعمالي بدون ربط."
                 e is TimeoutCancellationException || e is RequestTimeoutException ->
                     "انتهت مهلة التوليد. يُرجى المحاولة مرة أخرى."
+                ("limit: 0" in lower || "free_tier" in lower || "free tier" in lower) ->
+                    "توليد الصور بالذكاء الاصطناعي غير متاح على الخطة المجانية (الحصة الحالية 0). فعّل خطة الدفع حسب الاستخدام (Blaze) في مشروع Firebase، أو استخدم صانع الفيديو من صور هاتفك حالياً."
+                "billing" in lower || "blaze" in lower ->
+                    "توليد الصور بالذكاء الاصطناعي يتطلب تفعيل خطة Blaze في مشروع Firebase. يمكنك الآن استخدام صانع الفيديو من صور هاتفك بدون ربط."
                 e is QuotaExceededException || "429" in lower || "quota" in lower || "resource_exhausted" in lower ->
-                    "تم تجاوز حد الاستخدام مؤقتاً أو قد يحتاج مشروع Firebase لخطة Blaze لتوليد الصور. التفاصيل: $msg"
+                    "تم تجاوز حد الاستخدام مؤقتاً. انتظر قليلاً ثم حاول مرة أخرى أو تحقق من خطة Firebase (Blaze)."
                 "app check" in lower || "403" in lower ->
                     "فشل التحقق من أمان App Check (403). تأكد من تفعيل Firebase AI Logic وإعادة المحاولة."
-                "billing" in lower || "blaze" in lower ->
-                    "توليد الصور بالذكاء الاصطناعي يتطلب تفعيل خطة Blaze في مشروع Firebase. التفاصيل: $msg"
-                msg.isNotBlank() -> msg
+                msg.isNotBlank() -> msg.take(220)
                 else -> "حدث خطأ غير متوقع أثناء التوليد."
             }
         }
