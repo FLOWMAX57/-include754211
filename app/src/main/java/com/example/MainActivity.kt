@@ -155,7 +155,7 @@ private fun AppEntryPoint() {
     key(sessionKey) {
         val cloudRepo = remember(sessionKey) {
             if (signedInUser != null && signedInUser.uid.isNotBlank()) {
-                CloudProjectRepository(application)
+                CloudProjectRepository.createOrNull(application)
             } else {
                 null
             }
