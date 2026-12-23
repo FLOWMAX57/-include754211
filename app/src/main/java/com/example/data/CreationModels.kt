@@ -10,6 +10,23 @@ enum class MediaKind {
     VIDEO
 }
 
+enum class ImageCreatorMode(val labelAr: String) {
+    FREE_DESIGNER("مصمم مجاني"),
+    AI_GENERATE("توليد بالذكاء")
+}
+
+enum class VoiceStyle(val id: String, val labelAr: String, val speechRate: Float) {
+    CALM("calm", "هادئ", 0.86f),
+    NORMAL("normal", "طبيعي", 1.0f),
+    ENERGETIC("energetic", "حماسي", 1.15f)
+}
+
+enum class VoicePitch(val id: String, val labelAr: String, val pitchValue: Float) {
+    DEEP("deep", "عميق", 0.88f),
+    NORMAL("normal", "متوازن", 1.0f),
+    SOFT("soft", "ناعم", 1.12f)
+}
+
 @Entity(tableName = "creations")
 data class CreationItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -152,7 +169,8 @@ data class VideoScene(
     val isGeneratingImage: Boolean = false,
     val generationError: String? = null,
     val durationSec: Float = 3.5f,
-    val motion: SceneMotion = SceneMotion.ZOOM_IN
+    val motion: SceneMotion = SceneMotion.ZOOM_IN,
+    val isDesignedSlide: Boolean = false
 )
 
 data class StoryboardResult(

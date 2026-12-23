@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +56,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,10 +82,13 @@ import com.example.data.StudioAspectRatio
 import com.example.data.VideoFilter
 import com.example.data.VideoQuality
 import com.example.data.VideoScene
-import com.example.data.quickVideoIdeas
+import com.example.data.VoicePitch
+import com.example.data.VoiceStyle
+import com.example.data.expandedQuickVideoIdeas
 import com.example.ui.VideoCreatorState
 import com.example.ui.VideoMode
 import com.example.ui.theme.CinemaAmber
+import com.example.ui.theme.CinemaAmberContainer
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.ElectricTealContainer
 import com.example.ui.theme.ErrorContainer
@@ -101,11 +109,15 @@ fun VideoCreatorScreen(
     onStoryIdeaChange: (String) -> Unit,
     onSceneCountChange: (Int) -> Unit,
     onGenerateStoryboard: () -> Unit,
+    onCreateFreeAiVideo: () -> Unit,
+    onFillFreeSlides: () -> Unit,
     onGenerateAllScenes: () -> Unit,
     onGenerateSingleScene: (String) -> Unit,
     onAddPhotos: (List<Uri>) -> Unit,
     onReplaceScenePhoto: (String, Uri) -> Unit,
     onUpdateCaption: (String, String) -> Unit,
+    onUpdateVoiceover: (String, String) -> Unit,
+    onPreviewVoiceover: (String) -> Unit,
     onUpdateDuration: (String, Float) -> Unit,
     onUpdateMotion: (String, SceneMotion) -> Unit,
     onMoveScene: (String, Int) -> Unit,
@@ -114,10 +126,14 @@ fun VideoCreatorScreen(
     onSelectTransition: (SceneTransition) -> Unit,
     onSelectFilter: (VideoFilter) -> Unit,
     onSelectQuality: (VideoQuality) -> Unit,
+    onToggleVoiceover: (Boolean) -> Unit,
+    onSelectVoiceStyle: (VoiceStyle) -> Unit,
+    onSelectVoicePitch: (VoicePitch) -> Unit,
     onRenderVideo: () -> Unit,
     onCancelRender: () -> Unit,
     onClearDraft: () -> Unit,
     onOpenRenderedPreview: (CreationItem) -> Unit,
+    onOpenHooks: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var pendingSceneIdForPhoto by remember { mutableStateOf<String?>(null) }
@@ -302,7 +318,33 @@ fun VideoCreatorScreen(
                         )
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(quickVideoIdeas) { idea ->
+                            item {
+                                Surface(
+                                    color = CinemaAmberContainer,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .border(1.dp, CinemaAmber.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = onOpenHooks)
+                                        .testTag("video_open_100_hooks_chip")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Bolt, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(15.dp))
+                                        Text(
+                                            text = "اختر من 100 هوك",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CinemaAmber,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            items(expandedQuickVideoIdeas) { idea ->
                                 Surface(
                                     color = StudioSurfaceHigh,
                                     shape = RoundedCornerShape(50),
@@ -348,30 +390,72 @@ fun VideoCreatorScreen(
                         }
 
                         Button(
+                            onClick = onCreateFreeAiVideo,
+                            enabled = !state.isGeneratingStory && !state.isRendering,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("create_free_ai_video_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CinemaAmber,
+                                contentColor = OnCinemaAmber
+                            )
+                        ) {
+                            if (state.isCreatingFreeAiVideo) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = OnCinemaAmber
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("جاري صناعة الفيديو الذكي...")
+                            } else {
+                                Icon(Icons.Default.MovieCreation, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("فيديو ذكي مجاني الآن (سيناريو AI + صوت)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Text(
+                            text = "يكتب Gemini السيناريو والتعليق الصوتي ويحوّله تلقائياً إلى فيديو MP4 بشرائح متحركة أنيقة وصوت عربي مجاناً (بدون خطة Blaze للصور).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedButton(
                             onClick = onGenerateStoryboard,
                             enabled = !state.isGeneratingStory && !state.isRendering,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(48.dp)
                                 .testTag("generate_storyboard_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricTeal,
-                                contentColor = OnElectricTeal
-                            )
+                            shape = RoundedCornerShape(14.dp)
                         ) {
-                            if (state.isGeneratingStory) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = OnElectricTeal
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = ElectricTeal, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (state.isGeneratingStory && !state.isCreatingFreeAiVideo) "جاري كتابة السيناريو..." else "أو اكتب السيناريو أولاً للتعديل",
+                                color = ElectricTeal
+                            )
+                        }
+
+                        if (state.isCreatingFreeAiVideo && state.scenes.isEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { state.renderProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = CinemaAmber,
+                                    trackColor = StudioSurfaceHigh
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text("جاري كتابة السيناريو والمشاهد...")
-                            } else {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("توليد سيناريو ومشاهد بالذكاء", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = state.renderStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CinemaAmber
+                                )
                             }
                         }
                     }
@@ -480,29 +564,39 @@ fun VideoCreatorScreen(
                         val missingCount = state.scenes.count { it.imagePath.isNullOrBlank() }
                         if (missingCount > 0) {
                             Button(
+                                onClick = onFillFreeSlides,
+                                enabled = !state.isBatchGeneratingScenes && !state.isRendering,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("fill_free_slides_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricTeal,
+                                    contentColor = OnElectricTeal
+                                )
+                            ) {
+                                Text("تجهيز كل المشاهد بشرائح مجانية ($missingCount)", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
                                 onClick = onGenerateAllScenes,
                                 enabled = !state.isBatchGeneratingScenes && !state.isRendering,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("generate_all_scenes_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CinemaAmber,
-                                    contentColor = OnCinemaAmber
-                                )
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 if (state.isBatchGeneratingScenes) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = OnCinemaAmber
+                                        color = CinemaAmber
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("جاري توليد صور المشاهد...")
+                                    Text("جاري التجهيز...", color = CinemaAmber)
                                 } else {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("توليد صور كل المشاهد بالذكاء ($missingCount)", fontWeight = FontWeight.Bold)
+                                    Text("توليد صور AI (يتطلب Blaze) ($missingCount)", color = CinemaAmber)
                                 }
                             }
                         }
@@ -524,11 +618,26 @@ fun VideoCreatorScreen(
                     },
                     onGenerateAiImage = { onGenerateSingleScene(scene.id) },
                     onCaptionChange = { onUpdateCaption(scene.id, it) },
+                    onVoiceoverChange = { onUpdateVoiceover(scene.id, it) },
+                    onPreviewVoiceover = { onPreviewVoiceover(scene.id) },
                     onDurationChange = { onUpdateDuration(scene.id, it) },
                     onMotionChange = { onUpdateMotion(scene.id, it) },
                     onMoveUp = { onMoveScene(scene.id, -1) },
                     onMoveDown = { onMoveScene(scene.id, 1) },
                     onRemove = { onRemoveScene(scene.id) }
+                )
+            }
+
+            // Free Offline Arabic Voiceover Settings Card
+            item {
+                VoiceoverSettingsCard(
+                    enabled = state.enableVoiceover,
+                    voiceStyle = state.voiceStyle,
+                    voicePitch = state.voicePitch,
+                    sceneReadyCount = state.voiceoverSceneCount,
+                    onToggleEnabled = onToggleVoiceover,
+                    onSelectStyle = onSelectVoiceStyle,
+                    onSelectPitch = onSelectVoicePitch
                 )
             }
 
@@ -681,6 +790,8 @@ private fun SceneEditorCard(
     onPickPhoto: () -> Unit,
     onGenerateAiImage: () -> Unit,
     onCaptionChange: (String) -> Unit,
+    onVoiceoverChange: (String) -> Unit,
+    onPreviewVoiceover: () -> Unit,
     onDurationChange: (Float) -> Unit,
     onMotionChange: (SceneMotion) -> Unit,
     onMoveUp: () -> Unit,
@@ -835,21 +946,6 @@ private fun SceneEditorCard(
                 )
             }
 
-            if (scene.voiceover.isNotBlank()) {
-                Surface(
-                    color = StudioSurfaceHigh,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "التعليق الصوتي المقترح: ${scene.voiceover}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
             OutlinedTextField(
                 value = scene.caption,
                 onValueChange = onCaptionChange,
@@ -864,6 +960,44 @@ private fun SceneEditorCard(
                     unfocusedContainerColor = StudioSurfaceHigh
                 )
             )
+
+            // Editable Arabic voiceover script + live preview speaker button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = scene.voiceover,
+                    onValueChange = onVoiceoverChange,
+                    label = { Text("التعليق الصوتي (يُقرأ تلقائياً)") },
+                    placeholder = { Text("اتركه فارغاً ليقرأ النص الظاهر أعلاه") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CinemaAmber,
+                        unfocusedBorderColor = StudioOutline,
+                        focusedContainerColor = StudioSurfaceHigh,
+                        unfocusedContainerColor = StudioSurfaceHigh
+                    )
+                )
+                IconButton(
+                    onClick = onPreviewVoiceover,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CinemaAmber.copy(alpha = 0.16f))
+                        .testTag("preview_voiceover_${index}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VolumeUp,
+                        contentDescription = "استماع للتعليق الصوتي",
+                        tint = CinemaAmber,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
 
             // Motion chips
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -904,6 +1038,110 @@ private fun SceneEditorCard(
                         activeTrackColor = CinemaAmber
                     )
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceoverSettingsCard(
+    enabled: Boolean,
+    voiceStyle: VoiceStyle,
+    voicePitch: VoicePitch,
+    sceneReadyCount: Int,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectStyle: (VoiceStyle) -> Unit,
+    onSelectPitch: (VoicePitch) -> Unit
+) {
+    Surface(
+        color = StudioSurface,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (enabled) CinemaAmber.copy(alpha = 0.45f) else StudioOutline,
+                shape = RoundedCornerShape(18.dp)
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = CinemaAmber,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "التعليق الصوتي العربي (مجاني)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (enabled) {
+                                if (sceneReadyCount > 0) "سيتم دمج الصوت في $sceneReadyCount مشاهد داخل MP4"
+                                else "أضف نصاً أو تعليقاً في المشاهد لتوليد الصوت"
+                            } else "التصدير بدون صوت",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.testTag("voiceover_toggle_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OnCinemaAmber,
+                        checkedTrackColor = CinemaAmber
+                    )
+                )
+            }
+
+            if (enabled) {
+                Text("سرعة الصوت", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(VoiceStyle.entries, key = { it.id }) { style ->
+                        FilterChip(
+                            selected = style == voiceStyle,
+                            onClick = { onSelectStyle(style) },
+                            label = { Text(style.labelAr) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CinemaAmber.copy(alpha = 0.2f),
+                                selectedLabelColor = CinemaAmber
+                            )
+                        )
+                    }
+                }
+
+                Text("نبرة الصوت", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(VoicePitch.entries, key = { it.id }) { p ->
+                        FilterChip(
+                            selected = p == voicePitch,
+                            onClick = { onSelectPitch(p) },
+                            label = { Text(p.labelAr) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CinemaAmber.copy(alpha = 0.2f),
+                                selectedLabelColor = CinemaAmber
+                            )
+                        )
+                    }
+                }
             }
         }
     }

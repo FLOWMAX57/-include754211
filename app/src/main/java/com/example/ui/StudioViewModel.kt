@@ -11,15 +11,27 @@ import com.example.data.ArtStyle
 import com.example.data.CreationDatabase
 import com.example.data.CreationItem
 import com.example.data.CreationRepository
+import com.example.data.ImageCreatorMode
+import com.example.data.LibraryTemplate
 import com.example.data.MediaKind
 import com.example.data.MediaStorageHelper
+import com.example.data.PosterFrameStyle
+import com.example.data.PosterTheme
 import com.example.data.SceneMotion
 import com.example.data.SceneTransition
 import com.example.data.StudioAspectRatio
 import com.example.data.StudioTemplate
+import com.example.data.TutorialAction
+import com.example.data.TutorialLesson
 import com.example.data.VideoFilter
 import com.example.data.VideoQuality
 import com.example.data.VideoScene
+import com.example.data.ViralHook
+import com.example.data.VoicePitch
+import com.example.data.VoiceStyle
+import com.example.data.posterThemes
+import com.example.design.PosterRenderer
+import com.example.video.VoiceoverEngine
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -57,6 +69,7 @@ enum class StudioTab(val labelAr: String) {
     HOME("الاستوديو"),
     IMAGE("صورة"),
     VIDEO("فيديو"),
+    LEARN("الشرح"),
     GALLERY("أعمالي")
 }
 
@@ -78,7 +91,19 @@ sealed interface CloudProjectsUiState {
     data class Error(val message: String) : CloudProjectsUiState
 }
 
+data class FreeDesignerState(
+    val headline: String = "ابدأ حلمك اليوم بخطوة واثقة",
+    val subtitle: String = "اصنع تصاميم احترافية مجاناً في ثوانٍ",
+    val badge: String = "إلهام",
+    val selectedTheme: PosterTheme = posterThemes.first(),
+    val frameStyle: PosterFrameStyle = PosterFrameStyle.SLIM,
+    val alignCenter: Boolean = true,
+    val backgroundBitmap: Bitmap? = null,
+    val isExporting: Boolean = false
+)
+
 data class ImageCreatorState(
+    val mode: ImageCreatorMode = ImageCreatorMode.FREE_DESIGNER,
     val prompt: String = "",
     val selectedStyle: ArtStyle = ArtStyle.CINEMATIC,
     val selectedRatio: StudioAspectRatio = StudioAspectRatio.SQUARE,
@@ -89,7 +114,8 @@ data class ImageCreatorState(
     val generatedBitmap: Bitmap? = null,
     val generatedItem: CreationItem? = null,
     val errorMessage: String? = null,
-    val isFirebaseConfigured: Boolean = true
+    val isFirebaseConfigured: Boolean = true,
+    val designer: FreeDesignerState = FreeDesignerState()
 )
 
 data class VideoCreatorState(
@@ -99,12 +125,16 @@ data class VideoCreatorState(
     val storyboardHook: String = "",
     val sceneCount: Int = 4,
     val isGeneratingStory: Boolean = false,
+    val isCreatingFreeAiVideo: Boolean = false,
     val isBatchGeneratingScenes: Boolean = false,
     val scenes: List<VideoScene> = emptyList(),
     val aspectRatio: StudioAspectRatio = StudioAspectRatio.REELS,
     val transition: SceneTransition = SceneTransition.CROSSFADE,
     val filter: VideoFilter = VideoFilter.WARM_CINEMA,
     val quality: VideoQuality = VideoQuality.BALANCED,
+    val enableVoiceover: Boolean = true,
+    val voiceStyle: VoiceStyle = VoiceStyle.NORMAL,
+    val voicePitch: VoicePitch = VoicePitch.NORMAL,
     val isRendering: Boolean = false,
     val renderProgress: Float = 0f,
     val renderStatus: String = "",
@@ -114,6 +144,7 @@ data class VideoCreatorState(
 ) {
     val totalDurationSec: Float get() = scenes.sumOf { it.durationSec.toDouble() }.toFloat()
     val readySceneCount: Int get() = scenes.count { !it.imagePath.isNullOrBlank() }
+    val voiceoverSceneCount: Int get() = scenes.count { it.voiceover.isNotBlank() || it.caption.isNotBlank() }
 }
 
 class StudioViewModel(
@@ -153,6 +184,9 @@ class StudioViewModel(
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessage = _toastMessage.asSharedFlow()
+
+    private val _openHooksSignal = MutableStateFlow(0)
+    val openHooksSignal: StateFlow<Int> = _openHooksSignal.asStateFlow()
 
     val creations: StateFlow<List<CreationItem>> = repository.allCreations
         .stateIn(
@@ -207,6 +241,182 @@ class StudioViewModel(
         _galleryFilter.value = filter
     }
 
+    fun openFreeDesigner() {
+        _imageState.update { it.copy(mode = ImageCreatorMode.FREE_DESIGNER, errorMessage = null) }
+        _currentTab.value = StudioTab.IMAGE
+    }
+
+    fun openAiImageCreator() {
+        _imageState.update { it.copy(mode = ImageCreatorMode.AI_GENERATE, errorMessage = null) }
+        _currentTab.value = StudioTab.IMAGE
+    }
+
+    fun openLearn(showHooksFirst: Boolean = false) {
+        if (showHooksFirst) {
+            _openHooksSignal.value += 1
+        }
+        _currentTab.value = StudioTab.LEARN
+    }
+
+    fun showMessage(message: String) {
+        _toastMessage.tryEmit(message)
+    }
+
+    fun speakGuideText(text: String) {
+        val state = _videoState.value
+        VoiceoverEngine.previewSpeak(
+            context = getApplication(),
+            text = text,
+            style = state.voiceStyle,
+            pitch = state.voicePitch
+        )
+    }
+
+    fun stopGuideSpeech() {
+        VoiceoverEngine.stopPreview()
+    }
+
+    fun handleTutorialAction(action: TutorialAction) {
+        when (action) {
+            TutorialAction.OPEN_FREE_VIDEO -> {
+                _videoState.update { it.copy(mode = VideoMode.AI_STORY, errorMessage = null) }
+                _currentTab.value = StudioTab.VIDEO
+            }
+            TutorialAction.OPEN_PHOTOS_VIDEO -> openPhotoToVideoMode()
+            TutorialAction.OPEN_DESIGNER -> openFreeDesigner()
+            TutorialAction.OPEN_AI_IMAGE -> openAiImageCreator()
+            TutorialAction.OPEN_HOOKS -> openLearn(showHooksFirst = true)
+            TutorialAction.OPEN_GALLERY -> _currentTab.value = StudioTab.GALLERY
+        }
+    }
+
+    fun useHookForVideo(hook: ViralHook) {
+        _videoState.update {
+            it.copy(
+                mode = VideoMode.AI_STORY,
+                storyIdea = "${hook.textAr} (${hook.ctaAr})",
+                errorMessage = null
+            )
+        }
+        _currentTab.value = StudioTab.VIDEO
+        _toastMessage.tryEmit("تم إرسال الهوك #${hook.id} إلى صانع الفيديو")
+    }
+
+    fun useHookForDesigner(hook: ViralHook) {
+        _imageState.update {
+            it.copy(
+                mode = ImageCreatorMode.FREE_DESIGNER,
+                errorMessage = null,
+                designer = it.designer.copy(
+                    headline = hook.textAr,
+                    subtitle = hook.ctaAr,
+                    badge = hook.category.labelAr
+                )
+            )
+        }
+        _currentTab.value = StudioTab.IMAGE
+        _toastMessage.tryEmit("تم إرسال الهوك #${hook.id} إلى المصمم المجاني")
+    }
+
+    fun createVideoDraftFromTutorial(lesson: TutorialLesson) {
+        val baseScenes = lesson.steps.mapIndexed { idx, step ->
+            VideoScene(
+                id = UUID.randomUUID().toString(),
+                caption = step.titleAr,
+                voiceover = "${step.titleAr}. ${step.bodyAr}",
+                imagePrompt = step.titleAr,
+                durationSec = 4.0f,
+                motion = SceneMotion.entries[idx % 4],
+                isDesignedSlide = true
+            )
+        }
+        val ratio = _videoState.value.aspectRatio
+        viewModelScope.launch {
+            _videoState.update {
+                it.copy(
+                    mode = VideoMode.AI_STORY,
+                    storyboardTitle = lesson.titleAr,
+                    storyboardHook = lesson.subtitleAr,
+                    scenes = baseScenes,
+                    isBatchGeneratingScenes = true,
+                    errorMessage = null
+                )
+            }
+            _currentTab.value = StudioTab.VIDEO
+            _toastMessage.tryEmit("جاري تجهيز شرائح الشرح المجانية...")
+            try {
+                val paths = coroutineScope {
+                    baseScenes.mapIndexed { idx, scene ->
+                        async(Dispatchers.Default) {
+                            renderSceneSlide(scene, idx, baseScenes.size, lesson.titleAr, ratio)
+                        }
+                    }.awaitAll()
+                }
+                val ready = baseScenes.mapIndexed { idx, scene ->
+                    scene.copy(imagePath = paths[idx], isDesignedSlide = true)
+                }
+                _videoState.update {
+                    it.copy(
+                        scenes = ready,
+                        isBatchGeneratingScenes = false
+                    )
+                }
+                _toastMessage.tryEmit("جاهز! اضغط تصدير MP4 لإنشاء مقطع الشرح")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Tutorial draft slide creation failed", e)
+                _videoState.update {
+                    it.copy(
+                        isBatchGeneratingScenes = false,
+                        errorMessage = "تعذر تجهيز شرائح الشرح: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyLibraryTemplate(template: LibraryTemplate) {
+        if (template.forVideo) {
+            _videoState.update {
+                it.copy(
+                    mode = if (isFirebaseReady) VideoMode.AI_STORY else VideoMode.PHOTOS,
+                    storyIdea = template.promptAr,
+                    aspectRatio = template.ratio,
+                    errorMessage = null
+                )
+            }
+            _currentTab.value = StudioTab.VIDEO
+        } else if (template.forDesigner) {
+            val matchedTheme = posterThemes.find { it.id == template.posterThemeId } ?: posterThemes.first()
+            _imageState.update {
+                it.copy(
+                    mode = ImageCreatorMode.FREE_DESIGNER,
+                    selectedRatio = template.ratio,
+                    errorMessage = null,
+                    designer = it.designer.copy(
+                        headline = template.promptAr,
+                        subtitle = template.subtitleAr,
+                        badge = template.badgeAr,
+                        selectedTheme = matchedTheme
+                    )
+                )
+            }
+            _currentTab.value = StudioTab.IMAGE
+        } else {
+            _imageState.update {
+                it.copy(
+                    mode = ImageCreatorMode.AI_GENERATE,
+                    prompt = template.promptAr,
+                    selectedStyle = template.style,
+                    selectedRatio = template.ratio,
+                    errorMessage = null
+                )
+            }
+            _currentTab.value = StudioTab.IMAGE
+        }
+    }
+
     fun applyTemplate(template: StudioTemplate) {
         if (template.forVideo) {
             _videoState.update {
@@ -221,6 +431,7 @@ class StudioViewModel(
         } else {
             _imageState.update {
                 it.copy(
+                    mode = ImageCreatorMode.AI_GENERATE,
                     prompt = template.promptAr,
                     selectedStyle = template.style,
                     selectedRatio = template.ratio,
@@ -231,7 +442,116 @@ class StudioViewModel(
         }
     }
 
-    // --- Image Creator ---
+    // --- Image Creator & Free Designer ---
+
+    fun setImageCreatorMode(mode: ImageCreatorMode) {
+        _imageState.update { it.copy(mode = mode, errorMessage = null) }
+    }
+
+    fun updateDesignerHeadline(value: String) {
+        _imageState.update { it.copy(designer = it.designer.copy(headline = value)) }
+    }
+
+    fun updateDesignerSubtitle(value: String) {
+        _imageState.update { it.copy(designer = it.designer.copy(subtitle = value)) }
+    }
+
+    fun updateDesignerBadge(value: String) {
+        _imageState.update { it.copy(designer = it.designer.copy(badge = value)) }
+    }
+
+    fun selectDesignerTheme(theme: PosterTheme) {
+        _imageState.update { it.copy(designer = it.designer.copy(selectedTheme = theme)) }
+    }
+
+    fun selectDesignerFrame(frame: PosterFrameStyle) {
+        _imageState.update { it.copy(designer = it.designer.copy(frameStyle = frame)) }
+    }
+
+    fun setDesignerAlignCenter(center: Boolean) {
+        _imageState.update { it.copy(designer = it.designer.copy(alignCenter = center)) }
+    }
+
+    fun setDesignerBackgroundFromUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                MediaStorageHelper.decodeScaledBitmap(getApplication(), uri, maxDimension = 1280)
+            }.onSuccess { bmp ->
+                if (bmp != null) {
+                    _imageState.update { it.copy(designer = it.designer.copy(backgroundBitmap = bmp)) }
+                    _toastMessage.tryEmit("تمت إضافة خلفية التصميم")
+                }
+            }.onFailure {
+                _toastMessage.tryEmit("تعذر قراءة الصورة المختارة")
+            }
+        }
+    }
+
+    fun clearDesignerBackground() {
+        _imageState.update { it.copy(designer = it.designer.copy(backgroundBitmap = null)) }
+    }
+
+    fun exportFreeDesign() {
+        val state = _imageState.value
+        val d = state.designer
+        if (d.isExporting) return
+        viewModelScope.launch {
+            _imageState.update { it.copy(designer = it.designer.copy(isExporting = true), errorMessage = null) }
+            try {
+                val bmp = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    PosterRenderer.renderPoster(
+                        context = getApplication(),
+                        headline = d.headline,
+                        subtitle = d.subtitle,
+                        badge = d.badge,
+                        theme = d.selectedTheme,
+                        aspectRatio = state.selectedRatio,
+                        frameStyle = d.frameStyle,
+                        alignCenter = d.alignCenter,
+                        backgroundPhoto = d.backgroundBitmap
+                    )
+                }
+                val savedFile = MediaStorageHelper.saveBitmapInternal(
+                    getApplication(),
+                    bmp,
+                    prefix = "design_img",
+                    quality = 94
+                )
+                val shortTitle = d.headline.trim().take(36).ifBlank { "تصميم ستوديو إبداع" }
+                val newItem = CreationItem(
+                    title = shortTitle,
+                    prompt = listOf(d.badge, d.headline, d.subtitle).filter { it.isNotBlank() }.joinToString(" • "),
+                    mediaKind = MediaKind.IMAGE.name,
+                    filePath = savedFile.absolutePath,
+                    thumbnailPath = savedFile.absolutePath,
+                    aspectRatio = state.selectedRatio.id,
+                    styleLabel = d.selectedTheme.labelAr
+                )
+                val id = repository.saveCreation(newItem)
+                val persisted = newItem.copy(id = id)
+
+                _imageState.update {
+                    it.copy(
+                        generatedBitmap = bmp,
+                        generatedItem = persisted,
+                        errorMessage = null,
+                        designer = it.designer.copy(isExporting = false)
+                    )
+                }
+                _toastMessage.tryEmit("تم إنشاء التصميم وحفظه مجاناً في أعمالي!")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Poster export failed", e)
+                _imageState.update {
+                    it.copy(
+                        designer = it.designer.copy(isExporting = false),
+                        errorMessage = "تعذر تصدير التصميم: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+                    )
+                }
+            }
+        }
+    }
 
     fun updateImagePrompt(value: String) {
         _imageState.update { it.copy(prompt = value, errorMessage = null) }
@@ -491,6 +811,36 @@ class StudioViewModel(
         _videoState.update { it.copy(quality = quality) }
     }
 
+    fun setEnableVoiceover(enabled: Boolean) {
+        _videoState.update { it.copy(enableVoiceover = enabled) }
+        if (!enabled) VoiceoverEngine.stopPreview()
+    }
+
+    fun setVoiceStyle(style: VoiceStyle) {
+        _videoState.update { it.copy(voiceStyle = style) }
+    }
+
+    fun setVoicePitch(pitch: VoicePitch) {
+        _videoState.update { it.copy(voicePitch = pitch) }
+    }
+
+    fun updateSceneVoiceover(sceneId: String, text: String) {
+        updateScene(sceneId) { it.copy(voiceover = text) }
+    }
+
+    fun previewSceneVoiceover(sceneId: String) {
+        val state = _videoState.value
+        val scene = state.scenes.find { it.id == sceneId } ?: return
+        val spoken = scene.voiceover.trim().ifBlank { scene.caption.trim() }
+        VoiceoverEngine.previewSpeak(
+            context = getApplication(),
+            text = spoken,
+            style = state.voiceStyle,
+            pitch = state.voicePitch,
+            onError = { msg -> _toastMessage.tryEmit(msg) }
+        )
+    }
+
     fun generateStoryboard() {
         if (!isFirebaseReady) {
             _videoState.update {
@@ -583,7 +933,8 @@ class StudioViewModel(
                     it.copy(
                         imagePath = file.absolutePath,
                         isGeneratingImage = false,
-                        generationError = null
+                        generationError = null,
+                        isDesignedSlide = false
                     )
                 }
             } catch (e: CancellationException) {
@@ -640,7 +991,8 @@ class StudioViewModel(
                                     it.copy(
                                         imagePath = file.absolutePath,
                                         isGeneratingImage = false,
-                                        generationError = null
+                                        generationError = null,
+                                        isDesignedSlide = false
                                     )
                                 }
                             } catch (e: CancellationException) {
@@ -711,12 +1063,270 @@ class StudioViewModel(
                 updateScene(sceneId) {
                     it.copy(
                         imagePath = file.absolutePath,
-                        generationError = null
+                        generationError = null,
+                        isDesignedSlide = false
                     )
                 }
                 _toastMessage.tryEmit("تم تحديث صورة المشهد")
             }.onFailure {
                 _toastMessage.tryEmit("تعذر تحميل الصورة المختارة")
+            }
+        }
+    }
+
+    private fun pickSlideTheme(index: Int, total: Int): PosterTheme {
+        val curated = listOf("obsidian_gold", "emerald_luxury", "sunset_cinema", "royal_indigo", "neon_cyber", "warm_desert")
+        val id = curated[index % curated.size]
+        return posterThemes.find { it.id == id } ?: posterThemes[index % posterThemes.size]
+    }
+
+    private suspend fun renderSceneSlide(
+        scene: VideoScene,
+        index: Int,
+        total: Int,
+        title: String,
+        ratio: StudioAspectRatio
+    ): String {
+        val theme = pickSlideTheme(index, total)
+        val badge = if (index == 0) title.take(22).ifBlank { "المشهد 1" } else "المشهد ${index + 1} من $total"
+        val headline = scene.caption.trim().ifBlank { scene.voiceover.trim().take(60) }.ifBlank { title.ifBlank { "ستوديو إبداع" } }
+        val subtitle = if (scene.caption.isNotBlank() && scene.voiceover.isNotBlank() && scene.voiceover != scene.caption) {
+            scene.voiceover.trim().take(72)
+        } else ""
+        val bmp = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            PosterRenderer.renderPoster(
+                context = getApplication(),
+                headline = headline,
+                subtitle = subtitle,
+                badge = badge,
+                theme = theme,
+                aspectRatio = ratio,
+                frameStyle = PosterFrameStyle.CORNERS,
+                alignCenter = true,
+                backgroundPhoto = null
+            )
+        }
+        return try {
+            val saved = MediaStorageHelper.saveBitmapInternal(getApplication(), bmp, prefix = "slide_scene", quality = 90)
+            saved.absolutePath
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    fun fillMissingScenesWithFreeSlides() {
+        val state = _videoState.value
+        val missing = state.scenes.mapIndexedNotNull { idx, scene ->
+            if (scene.imagePath.isNullOrBlank()) idx to scene else null
+        }
+        if (missing.isEmpty()) {
+            _toastMessage.tryEmit("كل المشاهد جاهزة بالفعل!")
+            return
+        }
+        val title = state.storyboardTitle
+        val ratio = state.aspectRatio
+        val total = state.scenes.size
+
+        viewModelScope.launch {
+            _videoState.update { it.copy(isBatchGeneratingScenes = true, errorMessage = null) }
+            try {
+                val results = coroutineScope {
+                    missing.map { (idx, scene) ->
+                        async(Dispatchers.Default) {
+                            val path = renderSceneSlide(scene, idx, total, title, ratio)
+                            scene.id to path
+                        }
+                    }.awaitAll()
+                }.toMap()
+
+                _videoState.update { current ->
+                    current.copy(
+                        isBatchGeneratingScenes = false,
+                        scenes = current.scenes.map { sc ->
+                            val newPath = results[sc.id]
+                            if (newPath != null) sc.copy(imagePath = newPath, generationError = null, isDesignedSlide = true) else sc
+                        }
+                    )
+                }
+                _toastMessage.tryEmit("تم تجهيز شرائح المشاهد مجاناً! اضغط تصدير MP4")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Free slide creation failed", e)
+                _videoState.update {
+                    it.copy(
+                        isBatchGeneratingScenes = false,
+                        errorMessage = "تعذر تجهيز الشرائح: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * One-tap FREE Smart AI Video pipeline:
+     * 1) Real Gemini AI generates Arabic storyboard/captions/voiceover (works on free text tier)
+     * 2) Free PosterRenderer renders crisp animated graphic slides (no Blaze image billing required)
+     * 3) Free Android TextToSpeech synthesizes real Arabic AAC voiceover & muxes into MP4
+     */
+    fun createFreeAiVideo() {
+        if (!isFirebaseReady) {
+            _videoState.update {
+                it.copy(
+                    errorMessage = "كتابة السيناريو بالذكاء الاصطناعي تحتاج ربط Firebase (app/google-services.json). يمكنك الآن استخدام تبويب \"من صورك\" لصناعة فيديو MP4 بصوت عربي مجاناً بدون أي ربط."
+                )
+            }
+            return
+        }
+        val state = _videoState.value
+        val idea = state.storyIdea.trim()
+        if (idea.isBlank()) {
+            _videoState.update { it.copy(errorMessage = "اكتب فكرة الفيديو أولاً (مثال: إعلان قهوة مختصة أو 3 نصائح للنجاح).") }
+            return
+        }
+        if (state.isCreatingFreeAiVideo || state.isGeneratingStory || state.isRendering) return
+
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            _videoState.update {
+                it.copy(
+                    isCreatingFreeAiVideo = true,
+                    isGeneratingStory = true,
+                    isRendering = true,
+                    renderProgress = 0.05f,
+                    renderStatus = "الخطوة 1/3: جاري كتابة السيناريو بالذكاء الاصطناعي...",
+                    errorMessage = null
+                )
+            }
+            try {
+                val result = aiService.generateStoryboard(
+                    idea = idea,
+                    sceneCount = state.sceneCount,
+                    aspectRatio = state.aspectRatio
+                )
+                val baseScenes = result.scenes.mapIndexed { idx, draft ->
+                    val motion = when (draft.motionHint) {
+                        "zoom_out" -> SceneMotion.ZOOM_OUT
+                        "pan_left" -> SceneMotion.PAN_LEFT
+                        "pan_right" -> SceneMotion.PAN_RIGHT
+                        else -> if (idx % 2 == 0) SceneMotion.ZOOM_IN else SceneMotion.PAN_LEFT
+                    }
+                    VideoScene(
+                        id = UUID.randomUUID().toString(),
+                        caption = draft.caption,
+                        voiceover = draft.voiceover,
+                        imagePrompt = draft.imagePrompt,
+                        durationSec = 3.5f,
+                        motion = motion,
+                        isDesignedSlide = true
+                    )
+                }
+                _videoState.update {
+                    it.copy(
+                        isGeneratingStory = false,
+                        storyboardTitle = result.title,
+                        storyboardHook = result.hook,
+                        scenes = baseScenes,
+                        renderProgress = 0.18f,
+                        renderStatus = "الخطوة 2/3: جاري تصميم شرائح المشاهد مجاناً..."
+                    )
+                }
+
+                val slidePaths = coroutineScope {
+                    baseScenes.mapIndexed { idx, scene ->
+                        async(Dispatchers.Default) {
+                            renderSceneSlide(scene, idx, baseScenes.size, result.title, state.aspectRatio)
+                        }
+                    }.awaitAll()
+                }
+                val readyScenes = baseScenes.mapIndexed { idx, scene ->
+                    scene.copy(imagePath = slidePaths[idx], isDesignedSlide = true)
+                }
+                _videoState.update {
+                    it.copy(
+                        scenes = readyScenes,
+                        renderProgress = 0.30f,
+                        renderStatus = "الخطوة 3/3: جاري إضافة الصوت وتصدير الفيديو MP4..."
+                    )
+                }
+
+                val videoResult = VideoRenderer.renderVideo(
+                    context = getApplication(),
+                    scenes = readyScenes,
+                    aspectRatio = state.aspectRatio,
+                    transition = state.transition,
+                    filter = state.filter,
+                    quality = state.quality,
+                    enableVoiceover = state.enableVoiceover,
+                    voiceStyle = state.voiceStyle,
+                    voicePitch = state.voicePitch,
+                    onProgress = { progress, status ->
+                        val mapped = 0.30f + progress * 0.70f
+                        _videoState.update {
+                            it.copy(renderProgress = mapped.coerceIn(0f, 1f), renderStatus = status)
+                        }
+                    }
+                )
+
+                val title = result.title.ifBlank { idea.take(36) }
+                val item = CreationItem(
+                    title = title,
+                    prompt = idea,
+                    mediaKind = MediaKind.VIDEO.name,
+                    filePath = videoResult.videoFile.absolutePath,
+                    thumbnailPath = videoResult.thumbnailFile.absolutePath,
+                    aspectRatio = state.aspectRatio.id,
+                    styleLabel = "فيديو ذكي مجاني",
+                    durationMs = videoResult.durationMs
+                )
+                val id = repository.saveCreation(item)
+                val saved = item.copy(id = id)
+
+                cloudRepository?.saveProject(
+                    title = saved.title,
+                    prompt = saved.prompt,
+                    mediaKind = saved.mediaKind,
+                    aspectRatio = saved.aspectRatio,
+                    styleLabel = saved.styleLabel,
+                    durationMs = saved.durationMs,
+                    storyboardHook = result.hook
+                )
+
+                _videoState.update {
+                    it.copy(
+                        isCreatingFreeAiVideo = false,
+                        isGeneratingStory = false,
+                        isRendering = false,
+                        renderProgress = 1f,
+                        renderStatus = "تم إنشاء الفيديو الذكي بنجاح!",
+                        renderedItem = saved
+                    )
+                }
+                _previewItem.value = saved
+                _toastMessage.tryEmit("تم إنشاء الفيديو الذكي مجاناً وحفظه في أعمالي!")
+            } catch (e: CancellationException) {
+                _videoState.update {
+                    it.copy(
+                        isCreatingFreeAiVideo = false,
+                        isGeneratingStory = false,
+                        isRendering = false,
+                        renderProgress = 0f,
+                        renderStatus = ""
+                    )
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Free AI video failed", e)
+                _videoState.update {
+                    it.copy(
+                        isCreatingFreeAiVideo = false,
+                        isGeneratingStory = false,
+                        isRendering = false,
+                        renderProgress = 0f,
+                        renderStatus = "",
+                        errorMessage = AiStudioService.readableArabicError(e)
+                    )
+                }
             }
         }
     }
@@ -789,6 +1399,9 @@ class StudioViewModel(
                     transition = state.transition,
                     filter = state.filter,
                     quality = state.quality,
+                    enableVoiceover = state.enableVoiceover,
+                    voiceStyle = state.voiceStyle,
+                    voicePitch = state.voicePitch,
                     onProgress = { progress, status ->
                         _videoState.update {
                             it.copy(renderProgress = progress, renderStatus = status)
@@ -941,6 +1554,11 @@ class StudioViewModel(
                 scenes = state.scenes.map { if (it.id == sceneId) transform(it) else it }
             )
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        VoiceoverEngine.stopPreview()
     }
 
     companion object {

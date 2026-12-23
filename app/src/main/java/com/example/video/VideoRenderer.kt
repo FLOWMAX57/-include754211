@@ -30,6 +30,8 @@ import com.example.data.StudioAspectRatio
 import com.example.data.VideoFilter
 import com.example.data.VideoQuality
 import com.example.data.VideoScene
+import com.example.data.VoicePitch
+import com.example.data.VoiceStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -39,6 +41,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.max
@@ -70,6 +73,9 @@ object VideoRenderer {
         transition: SceneTransition,
         filter: VideoFilter,
         quality: VideoQuality = VideoQuality.BALANCED,
+        enableVoiceover: Boolean = false,
+        voiceStyle: VoiceStyle = VoiceStyle.NORMAL,
+        voicePitch: VoicePitch = VoicePitch.NORMAL,
         onProgress: (Float, String) -> Unit
     ): VideoRenderResult = withContext(Dispatchers.Default) {
         val validScenes = scenes.filter { !it.imagePath.isNullOrBlank() && File(it.imagePath).exists() }
@@ -101,7 +107,34 @@ object VideoRenderer {
             (validScenes[i].durationSec * fps).toInt().coerceAtLeast(fps)
         }
         val totalFrames = sceneFrameCounts.sum()
+        val totalDurationMs = (totalFrames.toLong() * 1000L) / fps
         val transitionFrames = if (transition == SceneTransition.CUT) 0 else (TRANSITION_SEC * fps).toInt()
+
+        // Optional free offline Arabic voiceover via Android TextToSpeech -> AAC track.
+        val audioTrack: EncodedAudioTrack? = if (enableVoiceover) {
+            val clips = buildList {
+                var elapsedMs = 0L
+                for (i in validScenes.indices) {
+                    val sceneDurationMs = (sceneFrameCounts[i].toLong() * 1000L) / fps
+                    val spokenText = validScenes[i].voiceover.trim().ifBlank { validScenes[i].caption.trim() }
+                    if (spokenText.isNotEmpty()) {
+                        add(SceneVoiceClip(text = spokenText, startMs = elapsedMs + 80L, maxDurationMs = (sceneDurationMs - 100L).coerceAtLeast(500L)))
+                    }
+                    elapsedMs += sceneDurationMs
+                }
+            }
+            if (clips.isNotEmpty()) {
+                onProgress(0.07f, "جاري إنشاء التعليق الصوتي العربي...")
+                VoiceoverEngine.buildAacVoiceoverTrack(
+                    context = context,
+                    clips = clips,
+                    totalDurationMs = totalDurationMs,
+                    style = voiceStyle,
+                    pitch = voicePitch,
+                    tempDir = context.cacheDir
+                )
+            } else null
+        } else null
         val font = runCatching { ResourcesCompat.getFont(context, R.font.cairo) }.getOrNull()
             ?: Typeface.DEFAULT_BOLD
         val colorFilter = buildColorFilter(filter)
@@ -114,8 +147,9 @@ object VideoRenderer {
             setShadowLayer(8f, 0f, 3f, Color.argb(210, 0, 0, 0))
         }
         val captionOverlays = Array<CaptionOverlay?>(validScenes.size) { i ->
-            val caption = validScenes[i].caption.trim()
-            if (caption.isEmpty()) null else buildCaptionOverlay(caption, width, height, textPaint)
+            val scene = validScenes[i]
+            val caption = scene.caption.trim()
+            if (caption.isEmpty() || scene.isDesignedSlide) null else buildCaptionOverlay(caption, width, height, textPaint)
         }
 
         val encoderInfo = findAvcEncoderAndColorFormat()
@@ -133,7 +167,10 @@ object VideoRenderer {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
+        var audioTrackIndex = -1
+        var audioPacketCursor = 0
         val bufferInfo = MediaCodec.BufferInfo()
+        val audioBufferInfo = MediaCodec.BufferInfo()
 
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(frameBitmap)
@@ -162,6 +199,19 @@ object VideoRenderer {
             val activeMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = activeMuxer
 
+            fun flushAudioUpTo(maxPtsUs: Long) {
+                if (!muxerStarted || audioTrack == null || audioTrackIndex < 0) return
+                val packets = audioTrack.packets
+                while (audioPacketCursor < packets.size) {
+                    val pkt = packets[audioPacketCursor]
+                    if (pkt.ptsUs > maxPtsUs) break
+                    val buf = ByteBuffer.wrap(pkt.data)
+                    audioBufferInfo.set(0, pkt.data.size, pkt.ptsUs, pkt.flags)
+                    activeMuxer.writeSampleData(audioTrackIndex, buf, audioBufferInfo)
+                    audioPacketCursor++
+                }
+            }
+
             fun drainEncoder(endOfStream: Boolean) {
                 if (endOfStream) {
                     codec.signalEndOfInputStream()
@@ -175,6 +225,9 @@ object VideoRenderer {
                         outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (muxerStarted) error("تغيّر تنسيق الفيديو أثناء التصدير")
                             trackIndex = activeMuxer.addTrack(codec.outputFormat)
+                            if (audioTrack != null) {
+                                audioTrackIndex = activeMuxer.addTrack(audioTrack.format)
+                            }
                             activeMuxer.start()
                             muxerStarted = true
                         }
@@ -188,6 +241,7 @@ object VideoRenderer {
                                     encoded.position(bufferInfo.offset)
                                     encoded.limit(bufferInfo.offset + bufferInfo.size)
                                     activeMuxer.writeSampleData(trackIndex, encoded, bufferInfo)
+                                    flushAudioUpTo(bufferInfo.presentationTimeUs)
                                 }
                             }
                             codec.releaseOutputBuffer(outIndex, false)
@@ -342,6 +396,9 @@ object VideoRenderer {
                 } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     if (!muxerStarted) {
                         trackIndex = activeMuxer.addTrack(codec.outputFormat)
+                        if (audioTrack != null) {
+                            audioTrackIndex = activeMuxer.addTrack(audioTrack.format)
+                        }
                         activeMuxer.start()
                         muxerStarted = true
                     }
@@ -353,16 +410,20 @@ object VideoRenderer {
                         encoded.position(bufferInfo.offset)
                         encoded.limit(bufferInfo.offset + bufferInfo.size)
                         activeMuxer.writeSampleData(trackIndex, encoded, bufferInfo)
+                        flushAudioUpTo(bufferInfo.presentationTimeUs)
                     }
                     codec.releaseOutputBuffer(outIndex, false)
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
 
+            // Flush any trailing voiceover audio packets
+            flushAudioUpTo(Long.MAX_VALUE)
+
             val totalSec = ((SystemClock.elapsedRealtime() - startMs) / 1000f)
-            onProgress(1f, String.format("اكتمل التصدير خلال %.1f ثانية!", totalSec))
-            val durationMs = (totalFrames.toLong() * 1000L) / fps
-            VideoRenderResult(outputFile, thumbFile, durationMs, width, height)
+            val voiceLabel = if (audioTrack != null) " مع التعليق الصوتي" else ""
+            onProgress(1f, String.format("اكتمل التصدير%s خلال %.1f ثانية!", voiceLabel, totalSec))
+            VideoRenderResult(outputFile, thumbFile, totalDurationMs, width, height)
         } catch (e: Exception) {
             if (outputFile.exists()) outputFile.delete()
             if (thumbFile.exists()) thumbFile.delete()

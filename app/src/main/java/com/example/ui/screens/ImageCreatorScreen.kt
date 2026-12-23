@@ -73,9 +73,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.ArtStyle
 import com.example.data.CreationItem
+import com.example.data.ImageCreatorMode
 import com.example.data.MediaStorageHelper
+import com.example.data.PosterFrameStyle
+import com.example.data.PosterTheme
 import com.example.data.StudioAspectRatio
-import com.example.data.quickImageIdeas
+import com.example.data.expandedQuickImageIdeas
 import com.example.ui.ImageCreatorState
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaAmberContainer
@@ -83,6 +86,7 @@ import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.ErrorContainer
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.OnCinemaAmber
+import com.example.ui.theme.OnElectricTeal
 import com.example.ui.theme.StudioBg
 import com.example.ui.theme.StudioOutline
 import com.example.ui.theme.StudioSurface
@@ -91,6 +95,16 @@ import com.example.ui.theme.StudioSurfaceHigh
 @Composable
 fun ImageCreatorScreen(
     state: ImageCreatorState,
+    onSelectMode: (ImageCreatorMode) -> Unit,
+    onDesignerHeadlineChange: (String) -> Unit,
+    onDesignerSubtitleChange: (String) -> Unit,
+    onDesignerBadgeChange: (String) -> Unit,
+    onSelectDesignerTheme: (PosterTheme) -> Unit,
+    onSelectDesignerFrame: (PosterFrameStyle) -> Unit,
+    onToggleDesignerAlignCenter: (Boolean) -> Unit,
+    onPickDesignerBgUri: (android.net.Uri) -> Unit,
+    onClearDesignerBg: () -> Unit,
+    onExportFreeDesign: () -> Unit,
     onPromptChange: (String) -> Unit,
     onSelectStyle: (ArtStyle) -> Unit,
     onSelectRatio: (StudioAspectRatio) -> Unit,
@@ -122,21 +136,86 @@ fun ImageCreatorScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = if (state.referenceBitmap != null) "تعديل صورة بالذكاء الاصطناعي" else "صناعة صورة بالذكاء الاصطناعي",
+                    text = if (state.mode == ImageCreatorMode.FREE_DESIGNER) {
+                        "مصمم الصور والبطاقات"
+                    } else if (state.referenceBitmap != null) {
+                        "تعديل صورة بالذكاء الاصطناعي"
+                    } else {
+                        "توليد صورة بالذكاء الاصطناعي"
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     color = Color.White
                 )
                 Text(
-                    text = if (state.referenceBitmap != null)
+                    text = if (state.mode == ImageCreatorMode.FREE_DESIGNER)
+                        "صمّم بطاقات، إعلانات واقتباسات عربية مجاناً وفوراً"
+                    else if (state.referenceBitmap != null)
                         "صف التعديلات التي تريد إضافتها أو تغييرها في صورتك"
                     else
-                        "اكتب فكرتك بالعربية واختر الأسلوب والمقاس",
+                        "اكتب فكرتك بالعربية واختر الأسلوب والمقاس (يتطلب Blaze)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
+        // Mode Switcher: Free Offline Designer vs Firebase AI Logic
+        item {
+            Surface(
+                color = StudioSurface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, StudioOutline, RoundedCornerShape(16.dp))
+                    .padding(4.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ImageCreatorMode.entries.forEach { mode ->
+                        val selected = mode == state.mode
+                        val activeBg = if (mode == ImageCreatorMode.FREE_DESIGNER) ElectricTeal else CinemaAmber
+                        val activeFg = if (mode == ImageCreatorMode.FREE_DESIGNER) OnElectricTeal else OnCinemaAmber
+                        Surface(
+                            color = if (selected) activeBg else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectMode(mode) }
+                                .testTag("image_mode_${mode.name.lowercase()}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = mode.labelAr,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.mode == ImageCreatorMode.FREE_DESIGNER) {
+            item {
+                FreeDesignerCard(
+                    state = state.designer,
+                    selectedRatio = state.selectedRatio,
+                    onHeadlineChange = onDesignerHeadlineChange,
+                    onSubtitleChange = onDesignerSubtitleChange,
+                    onBadgeChange = onDesignerBadgeChange,
+                    onSelectTheme = onSelectDesignerTheme,
+                    onSelectFrame = onSelectDesignerFrame,
+                    onToggleAlignCenter = onToggleDesignerAlignCenter,
+                    onPickBackgroundPhoto = onPickDesignerBgUri,
+                    onClearBackgroundPhoto = onClearDesignerBg,
+                    onSelectRatio = onSelectRatio,
+                    onExportFreeImage = onExportFreeDesign
+                )
+            }
+        } else {
         if (!state.isFirebaseConfigured) {
             item {
                 Surface(
@@ -294,7 +373,7 @@ fun ImageCreatorScreen(
         if (state.referenceBitmap == null) {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(quickImageIdeas) { idea ->
+                    items(expandedQuickImageIdeas) { idea ->
                         Surface(
                             color = StudioSurfaceHigh,
                             shape = RoundedCornerShape(50),
@@ -497,6 +576,7 @@ fun ImageCreatorScreen(
                 )
             }
         }
+        } // end AI_GENERATE branch
 
         // Generated Result Card
         val resultBitmap = state.generatedBitmap
